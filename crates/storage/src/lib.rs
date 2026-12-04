@@ -328,11 +328,19 @@ pub fn market_performance(
     filters: &ExecutionFilters,
 ) -> DuckResult<Vec<MarketPerformance>> {
     let rows_path = data_root.join("processed/executions.parquet");
-    if !rows_path.exists() { return Ok(vec![]); }
+    if !rows_path.exists() {
+        return Ok(vec![]);
+    }
     let path = sql_path(&rows_path);
     let mut clauses = Vec::new();
-    for (column,value) in [("market",filters.market.as_deref()),("venue",filters.venue.as_deref()),("side",filters.side.as_deref())] {
-        if let Some(value)=value.filter(|v| !v.is_empty() && *v!="all") { clauses.push(format!("{column}='{}'",value.replace('\'',"''"))); }
+    for (column, value) in [
+        ("market", filters.market.as_deref()),
+        ("venue", filters.venue.as_deref()),
+        ("side", filters.side.as_deref()),
+    ] {
+        if let Some(value) = value.filter(|v| !v.is_empty() && *v != "all") {
+            clauses.push(format!("{column}='{}'", value.replace('\'', "''")));
+        }
     }
     if let Some(period) = filters.period.as_deref()
         && let Some(days) = match period {
@@ -344,16 +352,34 @@ pub fn market_performance(
     {
         clauses.push(format!("CAST(end_at AS TIMESTAMP)>=(SELECT CAST(max(end_at) AS TIMESTAMP)-INTERVAL '{days} days' FROM read_parquet('{path}'))"));
     }
-    if let Some(query)=filters.query.as_deref().filter(|v|!v.is_empty()) {
-        let query=query.to_lowercase().replace('\'',"''");
-        clauses.push(format!("(contains(lower(market),'{query}') OR contains(lower(venue),'{query}'))"));
+    if let Some(query) = filters.query.as_deref().filter(|v| !v.is_empty()) {
+        let query = query.to_lowercase().replace('\'', "''");
+        clauses.push(format!(
+            "(contains(lower(market),'{query}') OR contains(lower(venue),'{query}'))"
+        ));
     }
-    let clause=if clauses.is_empty(){"true".to_string()}else{clauses.join(" AND ")};
-    let conn=Connection::open_in_memory()?;
+    let clause = if clauses.is_empty() {
+        "true".to_string()
+    } else {
+        clauses.join(" AND ")
+    };
+    let conn = Connection::open_in_memory()?;
     let mut stmt=conn.prepare(&format!("SELECT market,venue,quote_symbol,count(*)::UBIGINT,count(gross_cost_bps_ex_twap)::UBIGINT,coalesce(sum(executed_size*execution_vwap),0)::VARCHAR,median(gross_cost_bps_ex_twap)::VARCHAR,(sum(gross_cost_quote_ex_twap)/nullif(sum(market_vwap_ex_twap*executed_size) FILTER (WHERE gross_cost_bps_ex_twap IS NOT NULL),0)*10000)::VARCHAR,(count(*) FILTER (WHERE gross_cost_bps_ex_twap<0)*100.0/nullif(count(gross_cost_bps_ex_twap),0))::VARCHAR,median(epoch_ms(end_at)-epoch_ms(start))::VARCHAR FROM read_parquet('{path}') WHERE {clause} GROUP BY market,venue,quote_symbol ORDER BY sum(executed_size*execution_vwap) DESC,market,venue,quote_symbol LIMIT 250"))?;
-    stmt.query_map([],|row|Ok(MarketPerformance {
-        market:row.get(0)?,venue:row.get(1)?,quote_symbol:row.get(2)?,execution_count:row.get(3)?,benchmarked_execution_count:row.get(4)?,executed_notional:row.get(5)?,median_cost_bps:row.get(6)?,notional_weighted_cost_bps:row.get(7)?,favorable_execution_rate_pct:row.get(8)?,median_observed_duration_ms:row.get(9)?,
-    }))?.collect()
+    stmt.query_map([], |row| {
+        Ok(MarketPerformance {
+            market: row.get(0)?,
+            venue: row.get(1)?,
+            quote_symbol: row.get(2)?,
+            execution_count: row.get(3)?,
+            benchmarked_execution_count: row.get(4)?,
+            executed_notional: row.get(5)?,
+            median_cost_bps: row.get(6)?,
+            notional_weighted_cost_bps: row.get(7)?,
+            favorable_execution_rate_pct: row.get(8)?,
+            median_observed_duration_ms: row.get(9)?,
+        })
+    })?
+    .collect()
 }
 
 fn parse_execution_id(id: &str) -> Option<(String, String, String, String)> {

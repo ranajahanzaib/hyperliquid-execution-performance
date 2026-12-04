@@ -192,13 +192,30 @@ async fn execution_detail(
 async fn markets(
     State(state): State<AppState>,
     Query(filters): Query<ExecutionFilters>,
-) -> Result<Json<Vec<execution_storage::MarketPerformance>>, (StatusCode, Json<serde_json::Value>)> {
-    let root=state.data_root;
-    let filter=execution_storage::ExecutionFilters { market:filters.market,venue:filters.venue,side:filters.side,period:filters.period,query:filters.q };
-    let result=tokio::task::spawn_blocking(move || execution_storage::market_performance(&root,&filter)).await;
+) -> Result<Json<Vec<execution_storage::MarketPerformance>>, (StatusCode, Json<serde_json::Value>)>
+{
+    let root = state.data_root;
+    let filter = execution_storage::ExecutionFilters {
+        market: filters.market,
+        venue: filters.venue,
+        side: filters.side,
+        period: filters.period,
+        query: filters.q,
+    };
+    let result =
+        tokio::task::spawn_blocking(move || execution_storage::market_performance(&root, &filter))
+            .await;
     match result {
-        Ok(Ok(value))=>Ok(Json(value)),
-        Ok(Err(e))=>Err((StatusCode::INTERNAL_SERVER_ERROR,Json(serde_json::json!({"error":"market analytics query failed","detail":e.to_string()})))),
-        Err(e)=>Err((StatusCode::INTERNAL_SERVER_ERROR,Json(serde_json::json!({"error":"analytical task failed","detail":e.to_string()})))),
+        Ok(Ok(value)) => Ok(Json(value)),
+        Ok(Err(e)) => Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(
+                serde_json::json!({"error":"market analytics query failed","detail":e.to_string()}),
+            ),
+        )),
+        Err(e) => Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"error":"analytical task failed","detail":e.to_string()})),
+        )),
     }
 }

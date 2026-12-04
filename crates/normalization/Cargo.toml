@@ -1,0 +1,9 @@
+[package]
+name = "execution-normalization"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+polars = { version = "0.55.2", default-features = false, features = ["lazy", "parquet", "strings", "temporal", "streaming", "dtype-decimal"] }
+

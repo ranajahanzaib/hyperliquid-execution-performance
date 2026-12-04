@@ -1,0 +1,18 @@
+[package]
+name = "execution-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "execution-api"
+path = "src/main.rs"
+
+[dependencies]
+axum = { version = "0.8.9", features = ["json"] }
+execution-storage = { path = "../storage" }
+serde_json = "1.0.154"
+serde = { version = "1.0.229", features = ["derive"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }

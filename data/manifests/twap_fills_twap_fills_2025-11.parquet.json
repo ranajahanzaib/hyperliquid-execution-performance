@@ -1,0 +1,8 @@
+{
+  "repository": "Hydromancer/hyperliquid-reservoir",
+  "revision": "6b40203b4363771c26d4b1ecfda7dca92263e3d4",
+  "path": "twap_fills/twap_fills_2025-11.parquet",
+  "size": 111995396,
+  "sha256": "904aa5cee994af469efbfb6eac1f6724042d1a80c8dc721891f998536378dd5d",
+  "retrieved_at": "2026-12-04T08:14:41.455828+00:00"
+}

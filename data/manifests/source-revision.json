@@ -1,0 +1,12 @@
+{
+  "repository": "Hydromancer/hyperliquid-reservoir",
+  "revision": "6b40203b4363771c26d4b1ecfda7dca92263e3d4",
+  "license": "CC BY 4.0",
+  "dataset_card_last_modified_utc": "2026-11-19T10:16:20Z",
+  "observed_at_utc": "2026-12-04",
+  "dataset_server_inspection": "Remote rows/schema preview; no full Parquet payload downloaded during schema discovery.",
+  "source_urls": [
+    "https://huggingface.co/datasets/Hydromancer/hyperliquid-reservoir",
+    "https://docs.hydromancer.xyz/reservoir"
+  ]
+}

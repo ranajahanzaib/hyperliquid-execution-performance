@@ -1,0 +1,8 @@
+# The first TWAP month is 112 MB compressed in the resolved Reservoir snapshot.
+# It contains the full monthly parent-fill partition; no benchmark tape is included.
+[starter]
+twap_from = "2025-11-18"
+twap_to = "2025-11-30"
+market_from = "2025-11-18"
+market_to = "2025-11-18"
+market_venue = "hyperliquid"

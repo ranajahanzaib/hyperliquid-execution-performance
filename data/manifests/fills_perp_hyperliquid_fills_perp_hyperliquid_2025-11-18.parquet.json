@@ -1,0 +1,8 @@
+{
+  "repository": "Hydromancer/hyperliquid-reservoir",
+  "revision": "6b40203b4363771c26d4b1ecfda7dca92263e3d4",
+  "path": "fills_perp/hyperliquid/fills_perp_hyperliquid_2025-11-18.parquet",
+  "size": 453888130,
+  "sha256": "c73b9c831a27fb084ca49a148a381ecb2f00a3fd7a5618027e6e91a30a37dfcc",
+  "retrieved_at": "2026-12-04T08:43:00.455078+00:00"
+}

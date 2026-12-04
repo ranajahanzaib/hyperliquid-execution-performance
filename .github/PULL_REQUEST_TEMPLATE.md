@@ -1,10 +1,12 @@
-Fixes #<issue_number_goes_here>
+## Summary
 
-> It's a good idea to open an issue first for discussion.
+Describe the change and its motivation.
 
-**Description**
-A brief summary of what this PR does and why.
+## Validation
 
-- [ ] Tests pass
-- [ ] README updated if needed
-- [ ] No breaking changes (or described below)
+- [ ] Relevant checks pass, or the reason they could not run is stated below.
+- [ ] Documentation is updated where behavior or methodology changed.
+
+## Analytical and compatibility impact
+
+Describe changes to data selection, metrics, API contracts, or compatibility. Write “None” when not applicable.

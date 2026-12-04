@@ -1,55 +1,140 @@
-# Project Title
+# Execution Intelligence
 
-[![GitHub license](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE) [![PRs Welcome](https://img.shields.io/badge/PRs-Welcome-brightgreen.svg)](./CONTRIBUTING.md)
+Historical transaction cost analysis for Hyperliquid perpetual TWAP executions. Reconstruct parent orders from child fills, inspect observed VWAP and fees, and compare executions with the deduplicated market tape when matching data is available.
 
-One-line description of what this project does and who it's for.
+> Historical research only. No wallet connection, exchange frontend, or order placement.
 
-## Features
+![Execution Intelligence overview dashboard](docs/screenshots/overview.png)
 
-- Feature one
-- Feature two
-- Feature three
+## Dashboard
 
-## Getting Started
+The local dashboard starts in an honest no-data state. It shows real execution and benchmark metrics only after data is ingested and materialized. The API never fills gaps with fixture or sample statistics.
 
-### Prerequisites
+### Interface views
 
-List anything the user needs to have installed before they can use this project.
+| View                    | Description                                                                                                 | Screenshot                                                    |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| **Execution overview**  | KPIs, daily ex-TWAP cost series, venue mix, and recent reconstructed parent orders.                         | [overview.png](docs/screenshots/overview.png)                 |
+| **Execution explorer**  | Paginated, filterable blotter across reconstructed parent orders.                                           | [executions.png](docs/screenshots/executions.png)             |
+| **Execution report**    | Parent-order summary, market VWAP benchmark comparison, observed window, and child fill detail.             | [execution-report.png](docs/screenshots/execution-report.png) |
+| **Market intelligence** | Market-by-venue leaderboard with executed notional, median ex-TWAP cost, weighted cost, and favorable rate. | [markets.png](docs/screenshots/markets.png)                   |
+| **Data observatory**    | Local Parquet partition inventory, pinned dataset revisions, SHA-256 checksums, and pipeline status.        | [data-observatory.png](docs/screenshots/data-observatory.png) |
 
-### Installation
+<details>
+<summary>Additional screenshots</summary>
 
-```bash
-# Clone the repository
-git clone https://github.com/username/repo-name.git
-cd repo-name
+#### Execution explorer
 
-# Install dependencies
-# add your install command here
+![Execution explorer blotter](docs/screenshots/executions.png)
+
+#### Execution report
+
+![Execution report detail](docs/screenshots/execution-report.png)
+
+#### Market intelligence
+
+![Market intelligence leaderboard](docs/screenshots/markets.png)
+
+#### Data observatory
+
+![Data observatory partition inventory](docs/screenshots/data-observatory.png)
+
+</details>
+
+## Architecture
+
+```text
+Hydromancer Reservoir / local Parquet
+        → Rust ingestion CLI
+        → raw Parquet
+        → Polars validation and normalization
+        → DuckDB TWAP reconstruction and market VWAP joins
+        → analytical Parquet
+        → Rust Axum API
+        → Next.js App Router dashboard
 ```
 
-### Usage
+Financial calculations run in Rust. DuckDB performs selective Parquet scans, joins, and aggregations; Polars handles lazy Parquet normalization and row quality flags. See [architecture](docs/architecture.md), [data schema](docs/dataset-schema.md), [benchmark methodology](docs/benchmark-methodology.md), and [current limitations](docs/limitations.md).
+
+## Data source
+
+The primary source is [Hydromancer Reservoir on Hugging Face](https://huggingface.co/datasets/Hydromancer/hyperliquid-reservoir), which declares [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The project pins dataset revision `6b40203b4363771c26d4b1ecfda7dca92263e3d4`. Published TWAP data is monthly; perpetual fills are daily by venue. The inspected schema includes decimal128(20,10) prices, sizes and fees, uint64 IDs, nullable `twap_id`, microsecond UTC TWAP timestamps, and millisecond UTC market timestamps. No source Parquet payload is included in Git.
+
+The `starter` profile bounds acquisition to the November 2025 TWAP month and, optionally, the Hyperliquid perpetual tape for November 18. The former is about 112 MB and the latter about 454 MB compressed. The monthly TWAP partition extends beyond the one-day tape, so unmatched execution windows remain unbenchmarked.
+
+## Requirements
+
+- Rust stable and Cargo
+- Node.js and pnpm
+- Docker Compose (optional)
+
+Dependency lockfiles are committed for Rust and pnpm.
+
+## Setup and run
 
 ```bash
-# Add your run command here
+make setup
+
+# Optional bounded source acquisition. First command imports the 112 MB TWAP month.
+cargo run -p execution-cli -- ingest --profile starter
+
+# Optional, larger daily benchmark partition (about 454 MB).
+cargo run -p execution-cli -- ingest --profile starter --dataset fills-perp --venue hyperliquid
+
+cargo run -p execution-cli -- normalize --dataset twap-fills
+cargo run -p execution-cli -- normalize --dataset fills-perp  # only after market fills were acquired
+cargo run -p execution-cli -- reconstruct
 ```
 
-## Contributing
+Start the API and web app in separate terminals:
 
-We'd love to accept your patches and contributions to this project. There are just a few guidelines you need to follow.
+```bash
+cargo run -p execution-api
+pnpm dev
+```
 
-### [Code of Conduct](./CODE_OF_CONDUCT.md)
+Open [http://localhost:3000](http://localhost:3000). The API listens on `127.0.0.1:8080` by default. For direct local runs, export `EXECUTION_DATA_DIR`, `EXECUTION_API_BIND`, or `EXECUTION_API_URL` in the relevant terminal to override a default. Docker Compose uses its service-network API address and the `./data` bind mount as configured in `docker-compose.yml`.
 
-This project follows the [Contributor Covenant](https://www.contributor-covenant.org/) as its Code of Conduct, and we expect all project participants to adhere to it. Kindly read the [full guide](./CODE_OF_CONDUCT.md) to understand what actions will not be tolerated.
+## Common commands
 
-### [Contributing Guide](./CONTRIBUTING.md)
+```bash
+cargo run -p execution-cli -- discover --dataset twap-fills
+cargo run -p execution-cli -- inspect --dataset twap-fills
+cargo run -p execution-cli -- ingest --dataset fills-perp --venue hyperliquid --from 2025-11-18 --to 2025-11-18 --dry-run
+cargo run -p execution-cli -- import --dataset twap-fills --input /path/to/twap_fills_2025-11.parquet
+cargo run -p execution-cli -- normalize --dataset twap-fills
+cargo run -p execution-cli -- reconstruct
 
-Read our [contributing guide](./CONTRIBUTING.md) to learn about our development process, how to propose bug fixes and improvements, and how to build and test your changes to the project.
+make test
+make lint
+make build
+docker compose up --build
+```
 
-### Issues
+## Implemented workspaces
 
-Feel free to submit issues and enhancement requests. Use the template provided when creating an issue to ensure your request is clear and actionable.
+- `crates/domain`: Decimal-based side-adjusted cost formulas and unit cases.
+- `crates/normalization`: Polars schema validation, canonical casing, and quality flags.
+- `crates/storage`: DuckDB parent-order materialization and exact interval joins.
+- `crates/cli`: source discovery, preview schema inspection, bounded concurrent download, local Parquet import, normalization, and reconstruction commands.
+- `crates/api`: read-only health/readiness, overview, paginated execution list and detail, and market cohort endpoints.
+- `apps/web`: responsive dark TCA dashboard, shared market/date/search filters, execution explorer, parent report with paginated source fills, market leaderboard, and data observatory.
+- `packages/api-client`: API response contracts.
 
-See the open issues for a complete list of proposed features (and known issues).
+## Analytical conventions
+
+- Parent key: venue, account address, coin, and non-null `twap_id`.
+- Observed duration: last fill timestamp minus first fill timestamp.
+- Market volume uses Reservoir's canonical `crossed = true` trade row.
+- Market VWAP uses same venue and coin in the closed observed execution interval.
+- Positive side-adjusted bps means worse execution than benchmark; negative means price improvement.
+- Fees are quote-denominated only if each source fee token matches the quote symbol. No currency conversion is inferred.
+
+Arrival-price benchmarks, market TWAP, markouts, replay, comparison, cost distributions, exports, and a formal accessibility audit are not available. See [current limitations](docs/limitations.md) and [API documentation](docs/api.md).
+
+## Attribution
+
+The source dataset is separately licensed CC BY 4.0. Attribution: “Hyperliquid Reservoir data by Hydromancer,” from the [Hydromancer Reservoir dataset](https://huggingface.co/datasets/Hydromancer/hyperliquid-reservoir), snapshot revision `6b40203b4363771c26d4b1ecfda7dca92263e3d4`. This project filters, normalizes, and aggregates the source data. See [dataset sources and attribution](docs/dataset-sources.md) before redistributing data or derived extracts.
 
 ## License & Custom Work
 

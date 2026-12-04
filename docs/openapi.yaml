@@ -1,0 +1,114 @@
+openapi: 3.1.0
+info:
+  title: Execution Intelligence API
+  version: 0.1.0
+  description: Read-only local analytics for reconstructed Hyperliquid TWAP executions.
+servers:
+  - url: http://127.0.0.1:8080
+paths:
+  /healthz:
+    get:
+      summary: Check API process health
+      responses:
+        "200":
+          description: Service is responding; data availability is reported by overview.
+  /api/v1/health:
+    get:
+      summary: Check API process health
+      responses:
+        "200": { description: Service is responding. }
+  /api/v1/ready:
+    get:
+      summary: Check whether materialized analytics are available
+      responses:
+        "200": { description: The execution table is available. }
+        "503": { description: The execution table has not been materialized. }
+  /api/v1/overview:
+    get:
+      summary: Read filtered execution summaries and aggregates
+      parameters:
+        - in: query
+          name: market
+          schema: { type: string, default: all }
+        - in: query
+          name: period
+          schema: { type: string, enum: [7d, 30d, 90d, all], default: 30d }
+        - in: query
+          name: q
+          schema: { type: string }
+      responses:
+        "200":
+          description: Local coverage, parent rows, and materialized aggregates. Missing metrics are null.
+        "500":
+          description: Local analytical Parquet query failed.
+  /api/v1/executions:
+    get:
+      summary: Search and page through reconstructed executions
+      parameters:
+        - in: query
+          name: market
+          schema: { type: string, default: all }
+        - in: query
+          name: venue
+          schema: { type: string }
+        - in: query
+          name: side
+          schema: { type: string, enum: [buy, sell, mixed] }
+        - in: query
+          name: period
+          schema: { type: string, enum: [7d, 30d, 90d, all], default: 30d }
+        - in: query
+          name: q
+          schema: { type: string }
+        - in: query
+          name: offset
+          schema: { type: integer, minimum: 0, default: 0 }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 250, default: 50 }
+      responses:
+        "200": { description: Bounded execution page and matching count. }
+  /api/v1/executions/{id}:
+    get:
+      summary: Read one execution and its source child fills
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+        - in: query
+          name: offset
+          schema: { type: integer, minimum: 0, default: 0 }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 250 }
+      responses:
+        "200":
+          {
+            description: Execution summary and one bounded page of source child fills.,
+          }
+        "404": { description: Execution ID is not in the materialized table. }
+  /api/v1/markets:
+    get:
+      summary: Aggregate execution outcomes by market, venue, and quote currency
+      parameters:
+        - in: query
+          name: market
+          schema: { type: string, default: all }
+        - in: query
+          name: venue
+          schema: { type: string }
+        - in: query
+          name: side
+          schema: { type: string, enum: [buy, sell, mixed] }
+        - in: query
+          name: period
+          schema: { type: string, enum: [7d, 30d, 90d, all], default: 30d }
+        - in: query
+          name: q
+          schema: { type: string }
+      responses:
+        "200":
+          {
+            description: Bounded cohort summaries with valid benchmark sample counts.,
+          }

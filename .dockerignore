@@ -1,0 +1,12 @@
+.git
+PLAN.md
+.next
+node_modules
+target
+data/raw
+data/normalized
+data/processed
+coverage
+.env
+.env.*
+!.env.example

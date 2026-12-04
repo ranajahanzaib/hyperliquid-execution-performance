@@ -2,6 +2,7 @@
 
 # Dependencies
 node_modules
+.pnpm-store
 test/node_modules
 .pnp
 .pnp.js
@@ -74,3 +75,11 @@ yarn-error.log*
 venv
 
 PLAN.md
+
+# Historical market data and generated analytical outputs
+data/raw/**
+data/normalized/**
+data/processed/**
+!data/raw/.gitkeep
+!data/normalized/.gitkeep
+!data/processed/.gitkeep

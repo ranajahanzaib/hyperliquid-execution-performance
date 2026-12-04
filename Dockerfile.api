@@ -1,0 +1,17 @@
+FROM rust:slim-bookworm AS build
+WORKDIR /workspace
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake pkg-config libssl-dev && rm -rf /var/lib/apt/lists/*
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+RUN cargo build --release -p execution-api
+
+FROM debian:bookworm-slim AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl libssl3 libstdc++6 && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 --create-home --shell /usr/sbin/nologin execution
+COPY --from=build /workspace/target/release/execution-api /usr/local/bin/execution-api
+USER execution
+WORKDIR /data
+ENV EXECUTION_API_BIND=0.0.0.0:8080 EXECUTION_DATA_DIR=/data
+EXPOSE 8080
+HEALTHCHECK --interval=20s --timeout=3s --start-period=10s --retries=3 CMD curl -fsS http://127.0.0.1:8080/healthz || exit 1
+ENTRYPOINT ["execution-api"]

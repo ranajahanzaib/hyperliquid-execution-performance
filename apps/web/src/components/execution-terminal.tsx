@@ -35,6 +35,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useMemo, useState } from "react";
 import type { CostPoint } from "./shortfall-chart";
+import { ExecutionExplorer } from "./execution-explorer";
 
 const ShortfallChart = dynamic(
   () => import("./shortfall-chart").then((m) => m.ShortfallChart),
@@ -98,6 +99,7 @@ export function ExecutionTerminal() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [listOffset, setListOffset] = useState(0);
+  const [listPageSize, setListPageSize] = useState(50);
   const page = pathname.startsWith("/executions/")
     ? {
         title: "Execution report",
@@ -131,7 +133,7 @@ export function ExecutionTerminal() {
   const data = overview.data;
   const error = overview.isError;
   const executionPage = useQuery({
-    queryKey: ["execution-list", market, period, query, listOffset],
+    queryKey: ["execution-list", market, period, query, listOffset, listPageSize],
     enabled: isExplorer,
     queryFn: async ({ signal }) => {
       const params = new URLSearchParams({
@@ -139,7 +141,7 @@ export function ExecutionTerminal() {
         period,
         q: query,
         offset: String(listOffset),
-        limit: "25",
+        limit: String(listPageSize),
       });
       const response = await fetch(`/api/v1/executions?${params}`, {
         signal,
@@ -672,7 +674,20 @@ export function ExecutionTerminal() {
                       </div>
                     </div>
                   </section>
-                  <section className="panel executions-panel">
+                  {isExplorer ? (
+                    <ExecutionExplorer
+                      rows={rows}
+                      total={executionPage.data?.total ?? 0}
+                      offset={listOffset}
+                      pageSize={listPageSize}
+                      loading={executionPage.isPending}
+                      onOffsetChange={setListOffset}
+                      onPageSizeChange={(size) => {
+                        setListOffset(0);
+                        setListPageSize(size);
+                      }}
+                    />
+                  ) : <section className="panel executions-panel">
                     <div className="panel-heading table-heading">
                       <div>
                         <div className="panel-title">
@@ -843,7 +858,7 @@ export function ExecutionTerminal() {
                         </span>
                       )}
                     </div>
-                  </section>
+                  </section>}
                   <footer className="page-footer">
                     <span>
                       <ShieldCheck size={14} /> Financial metrics use decimal

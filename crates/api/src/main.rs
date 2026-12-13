@@ -1,12 +1,24 @@
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{HeaderValue, Method, StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
     routing::get,
 };
 use serde::Deserialize;
-use std::{net::SocketAddr, path::PathBuf};
+use std::{net::SocketAddr, path::PathBuf, time::Duration};
 use tokio::net::TcpListener;
+use tower_http::{
+    compression::CompressionLayer,
+    cors::{AllowOrigin, CorsLayer},
+    request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
+    trace::TraceLayer,
+};
+
+const OPENAPI: &str = include_str!("../../../docs/openapi.yaml");
+const MAX_QUERY_BYTES: usize = 2048;
+const MAX_QUERY_PARAMETERS: usize = 16;
 
 #[derive(Clone)]
 struct AppState {
@@ -22,7 +34,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("data")),
     };
+    let request_id_header = axum::http::HeaderName::from_static("x-request-id");
     let app = Router::new()
+        .route("/openapi.yaml", get(openapi))
         .route("/healthz", get(health))
         .route("/api/v1/health", get(health))
         .route("/api/v1/ready", get(ready))
@@ -30,7 +44,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/executions", get(executions))
         .route("/api/v1/executions/{id}", get(execution_detail))
         .route("/api/v1/markets", get(markets))
-        .with_state(state);
+        .with_state(state)
+        .layer(middleware::from_fn(cache_policy))
+        .layer(middleware::from_fn(query_complexity_limit))
+        .layer(CompressionLayer::new().gzip(true))
+        .layer(PropagateRequestIdLayer::new(request_id_header.clone()))
+        .layer(SetRequestIdLayer::new(request_id_header, MakeRequestUuid))
+        .layer(TraceLayer::new_for_http())
+        .layer(cors_layer()?);
     let addr = std::env::var("EXECUTION_API_BIND")
         .unwrap_or_else(|_| "127.0.0.1:8080".into())
         .parse::<SocketAddr>()?;
@@ -40,6 +61,64 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_graceful_shutdown(shutdown_signal())
         .await?;
     Ok(())
+}
+
+fn cors_layer() -> Result<CorsLayer, Box<dyn std::error::Error>> {
+    let configured = std::env::var("EXECUTION_API_CORS_ORIGINS")
+        .unwrap_or_else(|_| "http://localhost:3000,http://127.0.0.1:3000".to_owned());
+    let origins = configured
+        .split(',')
+        .map(str::trim)
+        .filter(|origin| !origin.is_empty())
+        .map(str::parse::<HeaderValue>)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(CorsLayer::new()
+        .allow_origin(AllowOrigin::list(origins))
+        .allow_methods([Method::GET, Method::OPTIONS])
+        .allow_headers([
+            header::CONTENT_TYPE,
+            header::ACCEPT,
+            "x-request-id".parse()?,
+        ])
+        .max_age(Duration::from_secs(600)))
+}
+
+async fn openapi() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "application/yaml; charset=utf-8")],
+        OPENAPI,
+    )
+}
+
+async fn query_complexity_limit(request: axum::extract::Request, next: Next) -> Response {
+    let query = request.uri().query().unwrap_or_default();
+    if query.len() > MAX_QUERY_BYTES
+        || query.split('&').filter(|p| !p.is_empty()).count() > MAX_QUERY_PARAMETERS
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error":"query complexity limit exceeded","max_query_bytes":MAX_QUERY_BYTES,"max_parameters":MAX_QUERY_PARAMETERS})),
+        ).into_response();
+    }
+    next.run(request).await
+}
+
+async fn cache_policy(request: axum::extract::Request, next: Next) -> Response {
+    let path = request.uri().path().to_owned();
+    let mut response = next.run(request).await;
+    let policy = if !response.status().is_success()
+        || path == "/healthz"
+        || path.ends_with("/health")
+        || path.ends_with("/ready")
+    {
+        "no-store"
+    } else {
+        "private, max-age=30, stale-while-revalidate=30"
+    };
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static(policy));
+    response
 }
 
 async fn shutdown_signal() {
@@ -127,6 +206,28 @@ async fn executions(
     State(state): State<AppState>,
     Query(filters): Query<ExecutionFilters>,
 ) -> Result<Json<execution_storage::ExecutionPage>, (StatusCode, Json<serde_json::Value>)> {
+    if filters
+        .limit
+        .is_some_and(|limit| !(1..=250).contains(&limit))
+        || filters.offset.is_some_and(|offset| offset > 1_000_000)
+    {
+        return Err(query_error(
+            "limit must be between 1 and 250 and offset must not exceed 1000000",
+        ));
+    }
+    if [
+        filters.market.as_deref(),
+        filters.venue.as_deref(),
+        filters.side.as_deref(),
+        filters.period.as_deref(),
+        filters.q.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|value| value.len() > 256)
+    {
+        return Err(query_error("filter values must be at most 256 bytes"));
+    }
     let root = state.data_root;
     let filter = execution_storage::ExecutionFilters {
         market: filters.market,
@@ -162,6 +263,15 @@ async fn execution_detail(
     Path(id): Path<String>,
     Query(filters): Query<DetailFilters>,
 ) -> Result<Json<execution_storage::ExecutionDetail>, (StatusCode, Json<serde_json::Value>)> {
+    if filters
+        .limit
+        .is_some_and(|limit| !(1..=1000).contains(&limit))
+        || filters.offset.is_some_and(|offset| offset > 1_000_000)
+    {
+        return Err(query_error(
+            "limit must be between 1 and 1000 and offset must not exceed 1000000",
+        ));
+    }
     let root = state.data_root;
     let result = tokio::task::spawn_blocking(move || {
         execution_storage::execution_detail(
@@ -194,6 +304,19 @@ async fn markets(
     Query(filters): Query<ExecutionFilters>,
 ) -> Result<Json<Vec<execution_storage::MarketPerformance>>, (StatusCode, Json<serde_json::Value>)>
 {
+    if [
+        filters.market.as_deref(),
+        filters.venue.as_deref(),
+        filters.side.as_deref(),
+        filters.period.as_deref(),
+        filters.q.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|value| value.len() > 256)
+    {
+        return Err(query_error("filter values must be at most 256 bytes"));
+    }
     let root = state.data_root;
     let filter = execution_storage::ExecutionFilters {
         market: filters.market,
@@ -218,4 +341,11 @@ async fn markets(
             Json(serde_json::json!({"error":"analytical task failed","detail":e.to_string()})),
         )),
     }
+}
+
+fn query_error(message: &str) -> (StatusCode, Json<serde_json::Value>) {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(serde_json::json!({"error":"invalid query","detail":message})),
+    )
 }

@@ -6,11 +6,17 @@ services:
     environment:
       EXECUTION_API_BIND: 0.0.0.0:8080
       EXECUTION_DATA_DIR: /data
+      EXECUTION_API_CORS_ORIGINS: ${EXECUTION_API_CORS_ORIGINS-http://localhost:3000,http://127.0.0.1:3000}
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
       - ./data:/data
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
       interval: 20s
@@ -27,11 +33,16 @@ services:
       PORT: 3000
       HOSTNAME: 0.0.0.0
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     depends_on:
       api:
         condition: service_healthy
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
     healthcheck:
       test:
         [
@@ -44,3 +55,30 @@ services:
       timeout: 3s
       retries: 3
       start_period: 15s
+
+  proxy:
+    image: caddy:2
+    profiles: [production]
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?Set APP_DOMAIN in .env.production}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./infra/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+
+volumes:
+  caddy_data:
+  caddy_config:

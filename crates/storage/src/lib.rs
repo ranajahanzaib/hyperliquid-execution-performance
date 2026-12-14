@@ -724,7 +724,7 @@ pub fn overview(data_root: &Path, filters: &OverviewFilters) -> DuckResult<Overv
         markets = stmt
             .query_map([], |r| r.get(0))?
             .collect::<Result<Vec<String>, _>>()?;
-        let mut stmt=conn.prepare(&format!("SELECT venue,count(*)::UBIGINT FROM read_parquet('{}') WHERE true {} GROUP BY venue ORDER BY count(*) DESC",path,clause))?;
+        let mut stmt=conn.prepare(&format!("SELECT venue,count(*)::UBIGINT FROM read_parquet('{}') WHERE {} GROUP BY venue ORDER BY count(*) DESC",path,clause))?;
         venue_counts = stmt
             .query_map([], |r| {
                 Ok(VenueCount {

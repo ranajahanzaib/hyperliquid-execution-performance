@@ -118,7 +118,7 @@ docker compose up --build
 - `crates/storage`: DuckDB parent-order materialization and exact interval joins.
 - `crates/cli`: source discovery, preview schema inspection, bounded concurrent download, local Parquet import, normalization, and reconstruction commands.
 - `crates/api`: read-only health/readiness, overview, paginated execution list and detail, and market cohort endpoints.
-- `apps/web`: responsive dark TCA dashboard, shared market/date/search filters, execution explorer, parent report with paginated source fills, market leaderboard, and data observatory.
+- `apps/web`: responsive TCA dashboard with shareable URL filters, saved filter presets, venue/side/notional/duration/participation/cost/benchmark/coverage controls, a command palette (`⌘K` or `Ctrl+K`), light and dark themes, execution explorer, parent report with paginated source fills, market leaderboard, and data observatory.
 - `packages/api-client`: API response contracts.
 
 ## Analytical conventions

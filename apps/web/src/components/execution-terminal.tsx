@@ -28,12 +28,15 @@ import {
   Settings2,
   ShieldCheck,
   SlidersHorizontal,
+  Command,
+  Moon,
+  Sun,
   X,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CostPoint } from "./shortfall-chart";
 import { ExecutionExplorer } from "./execution-explorer";
 
@@ -99,15 +102,121 @@ const copy: Record<string, { title: string; subtitle: string }> = {
   },
 };
 const fmt = formatDecimal;
+type GlobalFilters = {
+  market: string; venue: string; side: string; period: string; q: string;
+  min_notional: string; max_notional: string;
+  min_duration: string; max_duration: string;
+  min_participation_pct: string; max_participation_pct: string;
+  min_cost_bps: string; max_cost_bps: string;
+  benchmark_type: string; coverage: string;
+};
+const DEFAULT_FILTERS: GlobalFilters = {
+  market: "all", venue: "", side: "all", period: "30d", q: "",
+  min_notional: "", max_notional: "", min_duration: "", max_duration: "",
+  min_participation_pct: "", max_participation_pct: "",
+  min_cost_bps: "", max_cost_bps: "", benchmark_type: "any", coverage: "any",
+};
+const FILTER_KEYS = Object.keys(DEFAULT_FILTERS) as (keyof GlobalFilters)[];
+const FILTER_PRESETS_KEY = "execution-intelligence-filter-presets";
+function filtersFromSearch(search: string): GlobalFilters {
+  const params = new URLSearchParams(search);
+  return Object.fromEntries(FILTER_KEYS.map((key) => {
+    if (key === "min_duration" || key === "max_duration") {
+      const milliseconds = params.get(`${key}_ms`);
+      return [key, milliseconds === null ? (params.get(key) ?? DEFAULT_FILTERS[key]) : String(Number(milliseconds) / 60_000)];
+    }
+    return [key, params.get(key) ?? DEFAULT_FILTERS[key]];
+  })) as GlobalFilters;
+}
+function apiFilterParams(filters: GlobalFilters): URLSearchParams {
+  const params = new URLSearchParams();
+  for (const key of FILTER_KEYS) {
+    const value = filters[key];
+    if (!value || value === DEFAULT_FILTERS[key]) continue;
+    if (key === "min_duration" || key === "max_duration") {
+      const ms = Number(value) * 60_000;
+      if (Number.isFinite(ms)) params.set(`${key}_ms`, String(ms));
+    } else params.set(key === "q" ? "q" : key, value);
+  }
+  params.set("market", filters.market);
+  params.set("period", filters.period);
+  params.set("side", filters.side);
+  params.set("benchmark_type", filters.benchmark_type);
+  params.set("coverage", filters.coverage);
+  return params;
+}
 
 export function ExecutionTerminal() {
   const pathname = usePathname();
-  const [market, setMarket] = useState("all");
-  const [period, setPeriod] = useState("30d");
+  const [filters, setFilters] = useState<GlobalFilters>(DEFAULT_FILTERS);
+  const [filtersReady, setFiltersReady] = useState(false);
+  const skipUrlWrite = useRef(false);
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+  const [presets, setPresets] = useState<{ name: string; filters: GlobalFilters }[]>([]);
+  const [presetName, setPresetName] = useState("");
+  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [query, setQuery] = useState("");
   const [listOffset, setListOffset] = useState(0);
   const [listPageSize, setListPageSize] = useState(50);
+  const setFilter = (key: keyof GlobalFilters, value: string) => {
+    setFilters((current) => ({ ...current, [key]: value }));
+    setListOffset(0);
+  };
+  useEffect(() => {
+    skipUrlWrite.current = true;
+    const frame = window.requestAnimationFrame(() => {
+      setFilters(filtersFromSearch(window.location.search));
+      setFiltersReady(true);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [pathname]);
+  useEffect(() => {
+    if (!filtersReady) return;
+    if (skipUrlWrite.current) {
+      skipUrlWrite.current = false;
+      return;
+    }
+    const params = new URLSearchParams();
+    for (const key of FILTER_KEYS) {
+      const value = filters[key];
+      if (!value || value === DEFAULT_FILTERS[key]) continue;
+      if (key === "min_duration" || key === "max_duration") {
+        const milliseconds = Number(value) * 60_000;
+        if (Number.isFinite(milliseconds)) params.set(`${key}_ms`, String(milliseconds));
+      } else params.set(key, value);
+    }
+    const queryString = params.toString();
+    window.history.replaceState(window.history.state, "", queryString ? `${pathname}?${queryString}` : pathname);
+  }, [filters, filtersReady, pathname]);
+  useEffect(() => {
+    let savedPresets: { name: string; filters: GlobalFilters }[] = [];
+    let savedTheme: string | null = null;
+    try {
+      const saved = JSON.parse(localStorage.getItem(FILTER_PRESETS_KEY) ?? "[]");
+      if (Array.isArray(saved)) savedPresets = saved;
+      savedTheme = localStorage.getItem("execution-intelligence-theme");
+    } catch { /* Ignore malformed local preferences. */ }
+    const frame = window.requestAnimationFrame(() => {
+      setPresets(savedPresets);
+      if (savedTheme === "dark" || savedTheme === "light") setTheme(savedTheme);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("execution-intelligence-theme", theme);
+  }, [theme]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault(); setPaletteOpen((open) => !open);
+      } else if (event.key === "Escape") setPaletteOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
   const page = pathname.startsWith("/executions/")
     ? {
         title: "Execution report",
@@ -120,16 +229,11 @@ export function ExecutionTerminal() {
   const isExplorer = pathname === "/executions";
   const isMarkets = pathname === "/markets";
   const isDataPage = pathname === "/data";
-  const requestPeriod = period;
+  const paramsForFilters = apiFilterParams(filters);
   const overview = useQuery({
-    queryKey: ["overview", market, requestPeriod, query],
+    queryKey: ["overview", filters],
     queryFn: async ({ signal }) => {
-      const params = new URLSearchParams({
-        market,
-        period: requestPeriod,
-        q: query,
-      });
-      const response = await fetch(`/api/v1/overview?${params}`, {
+      const response = await fetch(`/api/v1/overview?${paramsForFilters}`, {
         signal,
         cache: "no-store",
       });
@@ -141,16 +245,12 @@ export function ExecutionTerminal() {
   const data = overview.data;
   const error = overview.isError;
   const executionPage = useQuery({
-    queryKey: ["execution-list", market, period, query, listOffset, listPageSize],
+    queryKey: ["execution-list", filters, listOffset, listPageSize],
     enabled: isExplorer,
     queryFn: async ({ signal }) => {
-      const params = new URLSearchParams({
-        market,
-        period,
-        q: query,
-        offset: String(listOffset),
-        limit: String(listPageSize),
-      });
+      const params = apiFilterParams(filters);
+      params.set("offset", String(listOffset));
+      params.set("limit", String(listPageSize));
       const response = await fetch(`/api/v1/executions?${params}`, {
         signal,
         cache: "no-store",
@@ -160,11 +260,10 @@ export function ExecutionTerminal() {
     },
   });
   const marketPage = useQuery({
-    queryKey: ["market-performance", market, period, query],
+    queryKey: ["market-performance", filters],
     enabled: isMarkets || pathname === "/",
     queryFn: async ({ signal }) => {
-      const params = new URLSearchParams({ market, period, q: query });
-      const response = await fetch(`/api/v1/markets?${params}`, {
+      const response = await fetch(`/api/v1/markets?${paramsForFilters}`, {
         signal,
         cache: "no-store",
       });
@@ -348,6 +447,12 @@ export function ExecutionTerminal() {
                   ? "DATA INGESTED"
                   : "AWAITING DATA"}
             </div>
+            <button className="outline-button palette-trigger" type="button" onClick={() => setPaletteOpen(true)} aria-label="Open command palette">
+              <Command size={14} /><span>⌘K</span>
+            </button>
+            <button className="icon-button" type="button" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`} title="Toggle theme">
+              {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
             <Link
               href="/data"
               className="icon-button help-button"
@@ -399,13 +504,11 @@ export function ExecutionTerminal() {
                   <div className="select-wrap">
                     <select
                       id="market"
-                      value={market}
-                      onChange={(e) => {
-                        setMarket(e.target.value);
-                        setListOffset(0);
-                      }}
+                      value={filters.market}
+                      onChange={(e) => setFilter("market", e.target.value)}
                     >
                       <option value="all">All markets</option>
+                      {filters.market !== "all" && !(data?.markets ?? []).includes(filters.market) && <option value={filters.market}>{filters.market}</option>}
                       {(data?.markets ?? []).map((m) => (
                         <option value={m} key={m}>
                           {m}
@@ -421,11 +524,8 @@ export function ExecutionTerminal() {
                   <div className="select-wrap">
                     <select
                       id="period"
-                      value={period}
-                      onChange={(e) => {
-                        setPeriod(e.target.value);
-                        setListOffset(0);
-                      }}
+                      value={filters.period}
+                      onChange={(e) => setFilter("period", e.target.value)}
                     >
                       <option value="7d">Last 7 days</option>
                       <option value="30d">Last 30 days</option>
@@ -439,27 +539,41 @@ export function ExecutionTerminal() {
                 <div className="filter-search">
                   <Search size={15} />
                   <input
-                    value={query}
-                    onChange={(e) => {
-                      setQuery(e.target.value);
-                      setListOffset(0);
-                    }}
+                    value={filters.q}
+                    onChange={(e) => setFilter("q", e.target.value)}
                     placeholder="Search executions"
                     aria-label="Search executions"
                   />
                 </div>
                 <button
                   className="filter-button"
-                  onClick={() => {
-                    setMarket("all");
-                    setPeriod("30d");
-                    setQuery("");
-                    setListOffset(0);
-                  }}
+                  type="button"
+                  onClick={() => { setFilters(DEFAULT_FILTERS); setListOffset(0); }}
                 >
                   <SlidersHorizontal size={15} />
                   <span>Reset</span>
                 </button>
+              </section>
+              <section className="filter-advanced" aria-label="Advanced filters">
+                <button className="filter-button" type="button" onClick={() => setShowAdvancedFilters((open) => !open)} aria-expanded={showAdvancedFilters}>
+                  <SlidersHorizontal size={14} /> {showAdvancedFilters ? "Hide filters" : "More filters"}
+                </button>
+                {presets.length > 0 && <select aria-label="Load saved filter preset" value="" onChange={(event) => { const preset = presets.find((item) => item.name === event.target.value); if (preset) setFilters(preset.filters); }}><option value="">Saved presets</option>{presets.map((preset) => <option key={preset.name} value={preset.name}>{preset.name}</option>)}</select>}
+                {showAdvancedFilters && <div className="advanced-filter-grid">
+                  <label>Venue<input value={filters.venue} onChange={(event) => setFilter("venue", event.target.value)} placeholder="Any venue" /></label>
+                  <label>Side<select value={filters.side} onChange={(event) => setFilter("side", event.target.value)}><option value="all">Any side</option><option value="buy">Buy</option><option value="sell">Sell</option><option value="mixed">Mixed</option></select></label>
+                  <label>Min notional<input type="number" min="0" value={filters.min_notional} onChange={(event) => setFilter("min_notional", event.target.value)} /></label>
+                  <label>Max notional<input type="number" min="0" value={filters.max_notional} onChange={(event) => setFilter("max_notional", event.target.value)} /></label>
+                  <label>Min duration (min)<input type="number" min="0" value={filters.min_duration} onChange={(event) => setFilter("min_duration", event.target.value)} /></label>
+                  <label>Max duration (min)<input type="number" min="0" value={filters.max_duration} onChange={(event) => setFilter("max_duration", event.target.value)} /></label>
+                  <label>Min participation (%)<input type="number" min="0" value={filters.min_participation_pct} onChange={(event) => setFilter("min_participation_pct", event.target.value)} /></label>
+                  <label>Max participation (%)<input type="number" min="0" value={filters.max_participation_pct} onChange={(event) => setFilter("max_participation_pct", event.target.value)} /></label>
+                  <label>Min cost (bps)<input type="number" value={filters.min_cost_bps} onChange={(event) => setFilter("min_cost_bps", event.target.value)} /></label>
+                  <label>Max cost (bps)<input type="number" value={filters.max_cost_bps} onChange={(event) => setFilter("max_cost_bps", event.target.value)} /></label>
+                  <label>Benchmark<select value={filters.benchmark_type} onChange={(event) => setFilter("benchmark_type", event.target.value)}><option value="any">Any benchmark</option><option value="inclusive">Inclusive</option><option value="ex_twap">Ex-TWAP</option></select></label>
+                  <label>Coverage<select value={filters.coverage} onChange={(event) => setFilter("coverage", event.target.value)}><option value="any">Any coverage</option><option value="complete">Complete</option><option value="partial">Partial</option><option value="unavailable">Unavailable</option></select></label>
+                  <div className="preset-save"><input aria-label="Filter preset name" maxLength={40} placeholder="Preset name" value={presetName} onChange={(event) => setPresetName(event.target.value)} /><button type="button" className="outline-button" disabled={!presetName.trim()} onClick={() => { const name = presetName.trim(); const next = [...presets.filter((item) => item.name !== name), { name, filters }].slice(-12); setPresets(next); localStorage.setItem(FILTER_PRESETS_KEY, JSON.stringify(next)); setPresetName(""); }}>Save preset</button></div>
+                </div>}
               </section>
               {error && (
                 <div className="inline-alert" role="status">
@@ -479,6 +593,7 @@ export function ExecutionTerminal() {
                   executions={data?.executions ?? []}
                   loading={marketPage.isPending}
                   error={marketPage.isError}
+                  benchmarkType={filters.benchmark_type}
                 />
               ) : (
                 <>
@@ -497,7 +612,7 @@ export function ExecutionTerminal() {
                       icon={<Layers3 size={16} />}
                     />
                     <Kpi
-                      title="MEDIAN EX-TWAP COST"
+                      title={filters.benchmark_type === "inclusive" ? "MEDIAN INCLUSIVE COST" : "MEDIAN EX-TWAP COST"}
                       value={
                         data?.stats.median_cost_bps == null
                           ? "—"
@@ -505,7 +620,7 @@ export function ExecutionTerminal() {
                       }
                       note={
                         data?.stats.benchmarked_orders
-                          ? `${fmt(data.stats.benchmarked_orders, 0)} valid ex-TWAP benchmarks; ${fmt(data.stats.partial_benchmark_orders, 0)} partial windows excluded`
+                          ? `${fmt(data.stats.benchmarked_orders, 0)} valid ${filters.benchmark_type === "inclusive" ? "inclusive" : "ex-TWAP"} benchmarks; ${fmt(data.stats.partial_benchmark_orders, 0)} partial windows excluded`
                           : "requires matching perpetual fills"
                       }
                       icon={<Activity size={16} />}
@@ -543,8 +658,7 @@ export function ExecutionTerminal() {
                             Execution cost over time
                           </div>
                           <div className="panel-subtitle">
-                            Side-adjusted cost vs. matched-fill-excluded market
-                            VWAP · bps
+                            {filters.benchmark_type === "inclusive" ? "Side-adjusted cost vs. inclusive market VWAP" : "Side-adjusted cost vs. matched-fill-excluded market VWAP"} · bps
                           </div>
                         </div>
                         <span className="chart-status">
@@ -890,6 +1004,15 @@ export function ExecutionTerminal() {
           )}
         </div>
       </main>
+      {paletteOpen && <div className="palette-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setPaletteOpen(false); }}>
+        <section className="command-palette" role="dialog" aria-modal="true" aria-label="Command palette">
+          <div className="palette-search"><Search size={16} /><input autoFocus value={paletteQuery} onChange={(event) => setPaletteQuery(event.target.value)} placeholder="Search pages and actions…" aria-label="Search commands" /><kbd>ESC</kbd></div>
+          <div className="palette-items">
+            {nav.filter((item) => item.label.toLowerCase().includes(paletteQuery.toLowerCase())).map(({ label, href, icon: Icon }) => <Link key={href} href={href} onClick={() => { setPaletteOpen(false); setPaletteQuery(""); }}><Icon size={16} />{label}<span>Go to page</span></Link>)}
+            {[{ label: "Reset all filters", action: () => setFilters(DEFAULT_FILTERS) }, { label: `${theme === "dark" ? "Use light" : "Use dark"} theme`, action: () => setTheme(theme === "dark" ? "light" : "dark") }, { label: "Show advanced filters", action: () => setShowAdvancedFilters(true) }].filter((item) => item.label.toLowerCase().includes(paletteQuery.toLowerCase())).map((item) => <button key={item.label} type="button" onClick={() => { item.action(); setPaletteOpen(false); setPaletteQuery(""); }}><Command size={16} />{item.label}<span>Action</span></button>)}
+          </div>
+        </section>
+      </div>}
     </div>
   );
 }
@@ -899,11 +1022,13 @@ function MarketIntelligencePanel({
   executions,
   loading,
   error,
+  benchmarkType,
 }: {
   rows: MarketPerformance[];
   executions: ExecutionSummary[];
   loading: boolean;
   error: boolean;
+  benchmarkType: string;
 }) {
   const duration = (value: string | null) => {
     if (value == null) return "—";
@@ -958,7 +1083,7 @@ function MarketIntelligencePanel({
                   EXECUTED NOTIONAL
                 </th>
                 <th scope="col" className="numeric">
-                  MEDIAN EX-TWAP COST
+                  {benchmarkType === "inclusive" ? "MEDIAN INCLUSIVE COST" : "MEDIAN EX-TWAP COST"}
                 </th>
                 <th scope="col" className="numeric">
                   WEIGHTED COST

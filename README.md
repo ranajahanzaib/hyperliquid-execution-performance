@@ -114,7 +114,7 @@ docker compose up --build
 ## Implemented workspaces
 
 - `crates/domain`: Decimal-based side-adjusted cost formulas and unit cases.
-- `crates/normalization`: Polars schema validation, canonical casing, and quality flags.
+- `crates/normalization`: Polars schema validation, UTC/provenance canonical fields, accepted/rejected Parquet partitions, and duplicate/conflict flags.
 - `crates/storage`: DuckDB parent-order materialization and exact interval joins.
 - `crates/cli`: source discovery, preview schema inspection, bounded concurrent download, local Parquet import, normalization, and reconstruction commands.
 - `crates/api`: read-only health/readiness, overview, paginated execution list and detail, and market cohort endpoints.

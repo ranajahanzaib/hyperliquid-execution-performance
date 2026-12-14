@@ -145,6 +145,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             let source = data_dir.join("raw").join(dataset.folder());
             let target = data_dir.join("normalized").join(dataset.folder());
+            let rejected_root = data_dir.join("rejected").join(dataset.folder());
+            let raw_root = data_dir.join("raw");
+            let manifests_root = data_dir.join("manifests");
             let files = execution_normalization::parquet_files(&source)?;
             if files.is_empty() {
                 return Err(
@@ -154,7 +157,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             for file in files {
                 let rel = file.strip_prefix(&source)?;
                 let output = target.join(rel);
-                execution_normalization::normalize_file(&file, &output, kind)?;
+                let rejected = rejected_root.join(rel);
+                let base_output = output.with_extension("normalization-base.parquet");
+                let source_relative = file.strip_prefix(&raw_root)?;
+                let manifest_path = manifests_root.join(format!(
+                    "{}.json",
+                    source_relative.to_string_lossy().replace('/', "_")
+                ));
+                let source_revision = if manifest_path.exists() {
+                    let manifest: Manifest =
+                        serde_json::from_slice(&std::fs::read(&manifest_path)?)?;
+                    manifest.revision
+                } else {
+                    "unresolved-local".to_owned()
+                };
+                let provenance = execution_normalization::SourceProvenance {
+                    source_file: source_relative.to_string_lossy().into_owned(),
+                    source_revision,
+                };
+                execution_normalization::normalize_file_with_provenance(
+                    &file,
+                    &base_output,
+                    kind,
+                    &provenance,
+                )?;
+                execution_storage::finalize_normalized_file(&base_output, &output, &rejected)?;
+                std::fs::remove_file(base_output)?;
                 println!("normalized {}", file.display());
             }
         }

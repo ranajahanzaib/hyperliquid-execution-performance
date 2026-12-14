@@ -18,7 +18,7 @@ use tower_http::{
 
 const OPENAPI: &str = include_str!("../../../docs/openapi.yaml");
 const MAX_QUERY_BYTES: usize = 2048;
-const MAX_QUERY_PARAMETERS: usize = 16;
+const MAX_QUERY_PARAMETERS: usize = 32;
 
 #[derive(Clone)]
 struct AppState {
@@ -157,10 +157,27 @@ async fn ready(State(state): State<AppState>) -> Result<Json<serde_json::Value>,
     }
 }
 #[derive(Deserialize, Default)]
-struct Filters {
+struct FilterValues {
     market: Option<String>,
+    venue: Option<String>,
+    side: Option<String>,
     period: Option<String>,
     q: Option<String>,
+    min_notional: Option<f64>,
+    max_notional: Option<f64>,
+    min_duration_ms: Option<f64>,
+    max_duration_ms: Option<f64>,
+    min_participation_pct: Option<f64>,
+    max_participation_pct: Option<f64>,
+    min_cost_bps: Option<f64>,
+    max_cost_bps: Option<f64>,
+    benchmark_type: Option<String>,
+    coverage: Option<String>,
+}
+#[derive(Deserialize, Default)]
+struct Filters {
+    #[serde(flatten)]
+    values: FilterValues,
 }
 #[derive(Deserialize, Default)]
 struct DetailFilters {
@@ -169,24 +186,123 @@ struct DetailFilters {
 }
 #[derive(Deserialize, Default)]
 struct ExecutionFilters {
-    market: Option<String>,
-    venue: Option<String>,
-    side: Option<String>,
-    period: Option<String>,
-    q: Option<String>,
+    #[serde(flatten)]
+    values: FilterValues,
     offset: Option<u64>,
     limit: Option<u64>,
+}
+
+fn validate_filter_values(
+    filters: &FilterValues,
+) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
+    if [
+        filters.market.as_deref(),
+        filters.venue.as_deref(),
+        filters.side.as_deref(),
+        filters.period.as_deref(),
+        filters.q.as_deref(),
+        filters.benchmark_type.as_deref(),
+        filters.coverage.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|value| value.len() > 256)
+    {
+        return Err(query_error("filter values must be at most 256 bytes"));
+    }
+    if filters
+        .period
+        .as_deref()
+        .is_some_and(|value| !matches!(value, "7d" | "30d" | "90d" | "all"))
+        || filters
+            .side
+            .as_deref()
+            .is_some_and(|value| !matches!(value, "all" | "buy" | "sell" | "mixed"))
+        || filters
+            .benchmark_type
+            .as_deref()
+            .is_some_and(|value| !matches!(value, "any" | "inclusive" | "ex_twap"))
+        || filters
+            .coverage
+            .as_deref()
+            .is_some_and(|value| !matches!(value, "any" | "complete" | "partial" | "unavailable"))
+    {
+        return Err(query_error("one or more categorical filters are invalid"));
+    }
+    for (name, lower, upper, nonnegative) in [
+        ("notional", filters.min_notional, filters.max_notional, true),
+        (
+            "duration",
+            filters.min_duration_ms,
+            filters.max_duration_ms,
+            true,
+        ),
+        (
+            "participation",
+            filters.min_participation_pct,
+            filters.max_participation_pct,
+            true,
+        ),
+        ("cost", filters.min_cost_bps, filters.max_cost_bps, false),
+    ] {
+        if [lower, upper]
+            .into_iter()
+            .flatten()
+            .any(|value| !value.is_finite() || (nonnegative && value < 0.0))
+            || matches!((lower, upper), (Some(min), Some(max)) if min > max)
+        {
+            return Err(query_error(&format!("{name} range is invalid")));
+        }
+    }
+    Ok(())
+}
+
+fn overview_storage_filters(values: FilterValues) -> execution_storage::OverviewFilters {
+    execution_storage::OverviewFilters {
+        market: values.market,
+        venue: values.venue,
+        side: values.side,
+        period: values.period,
+        query: values.q,
+        min_notional: values.min_notional,
+        max_notional: values.max_notional,
+        min_duration_ms: values.min_duration_ms,
+        max_duration_ms: values.max_duration_ms,
+        min_participation_pct: values.min_participation_pct,
+        max_participation_pct: values.max_participation_pct,
+        min_cost_bps: values.min_cost_bps,
+        max_cost_bps: values.max_cost_bps,
+        benchmark_type: values.benchmark_type,
+        coverage: values.coverage,
+    }
+}
+
+fn execution_storage_filters(values: FilterValues) -> execution_storage::ExecutionFilters {
+    execution_storage::ExecutionFilters {
+        market: values.market,
+        venue: values.venue,
+        side: values.side,
+        period: values.period,
+        query: values.q,
+        min_notional: values.min_notional,
+        max_notional: values.max_notional,
+        min_duration_ms: values.min_duration_ms,
+        max_duration_ms: values.max_duration_ms,
+        min_participation_pct: values.min_participation_pct,
+        max_participation_pct: values.max_participation_pct,
+        min_cost_bps: values.min_cost_bps,
+        max_cost_bps: values.max_cost_bps,
+        benchmark_type: values.benchmark_type,
+        coverage: values.coverage,
+    }
 }
 async fn overview(
     State(state): State<AppState>,
     Query(filters): Query<Filters>,
 ) -> Result<Json<execution_storage::Overview>, (StatusCode, Json<serde_json::Value>)> {
     let root = state.data_root;
-    let filters = execution_storage::OverviewFilters {
-        market: filters.market,
-        period: filters.period,
-        query: filters.q,
-    };
+    validate_filter_values(&filters.values)?;
+    let filters = overview_storage_filters(filters.values);
     let result =
         tokio::task::spawn_blocking(move || execution_storage::overview(&root, &filters)).await;
     match result {
@@ -215,27 +331,9 @@ async fn executions(
             "limit must be between 1 and 250 and offset must not exceed 1000000",
         ));
     }
-    if [
-        filters.market.as_deref(),
-        filters.venue.as_deref(),
-        filters.side.as_deref(),
-        filters.period.as_deref(),
-        filters.q.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|value| value.len() > 256)
-    {
-        return Err(query_error("filter values must be at most 256 bytes"));
-    }
+    validate_filter_values(&filters.values)?;
     let root = state.data_root;
-    let filter = execution_storage::ExecutionFilters {
-        market: filters.market,
-        venue: filters.venue,
-        side: filters.side,
-        period: filters.period,
-        query: filters.q,
-    };
+    let filter = execution_storage_filters(filters.values);
     let result = tokio::task::spawn_blocking(move || {
         execution_storage::list_executions(
             &root,
@@ -304,27 +402,9 @@ async fn markets(
     Query(filters): Query<ExecutionFilters>,
 ) -> Result<Json<Vec<execution_storage::MarketPerformance>>, (StatusCode, Json<serde_json::Value>)>
 {
-    if [
-        filters.market.as_deref(),
-        filters.venue.as_deref(),
-        filters.side.as_deref(),
-        filters.period.as_deref(),
-        filters.q.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|value| value.len() > 256)
-    {
-        return Err(query_error("filter values must be at most 256 bytes"));
-    }
+    validate_filter_values(&filters.values)?;
     let root = state.data_root;
-    let filter = execution_storage::ExecutionFilters {
-        market: filters.market,
-        venue: filters.venue,
-        side: filters.side,
-        period: filters.period,
-        query: filters.q,
-    };
+    let filter = execution_storage_filters(filters.values);
     let result =
         tokio::task::spawn_blocking(move || execution_storage::market_performance(&root, &filter))
             .await;

@@ -53,6 +53,42 @@ paths:
         - in: query
           name: q
           schema: { type: string }
+        - in: query
+          name: venue
+          schema: { type: string }
+        - in: query
+          name: side
+          schema: { type: string, enum: [all, buy, sell, mixed] }
+        - in: query
+          name: min_notional
+          schema: { type: number, minimum: 0 }
+        - in: query
+          name: max_notional
+          schema: { type: number, minimum: 0 }
+        - in: query
+          name: min_duration_ms
+          schema: { type: number, minimum: 0 }
+        - in: query
+          name: max_duration_ms
+          schema: { type: number, minimum: 0 }
+        - in: query
+          name: min_participation_pct
+          schema: { type: number, minimum: 0 }
+        - in: query
+          name: max_participation_pct
+          schema: { type: number, minimum: 0 }
+        - in: query
+          name: min_cost_bps
+          schema: { type: number }
+        - in: query
+          name: max_cost_bps
+          schema: { type: number }
+        - in: query
+          name: benchmark_type
+          schema: { type: string, enum: [any, inclusive, ex_twap] }
+        - in: query
+          name: coverage
+          schema: { type: string, enum: [any, complete, partial, unavailable] }
       responses:
         "200":
           description: Local coverage, parent rows, and materialized aggregates. Missing metrics are null.
@@ -70,13 +106,43 @@ paths:
           schema: { type: string }
         - in: query
           name: side
-          schema: { type: string, enum: [buy, sell, mixed] }
+          schema: { type: string, enum: [all, buy, sell, mixed] }
         - in: query
           name: period
           schema: { type: string, enum: [7d, 30d, 90d, all], default: 30d }
         - in: query
           name: q
           schema: { type: string }
+        - in: query
+          name: min_notional
+          schema: { type: number, minimum: 0 }
+        - in: query
+          name: max_notional
+          schema: { type: number, minimum: 0 }
+        - in: query
+          name: min_duration_ms
+          schema: { type: number, minimum: 0 }
+        - in: query
+          name: max_duration_ms
+          schema: { type: number, minimum: 0 }
+        - in: query
+          name: min_participation_pct
+          schema: { type: number, minimum: 0 }
+        - in: query
+          name: max_participation_pct
+          schema: { type: number, minimum: 0 }
+        - in: query
+          name: min_cost_bps
+          schema: { type: number }
+        - in: query
+          name: max_cost_bps
+          schema: { type: number }
+        - in: query
+          name: benchmark_type
+          schema: { type: string, enum: [any, inclusive, ex_twap] }
+        - in: query
+          name: coverage
+          schema: { type: string, enum: [any, complete, partial, unavailable] }
         - in: query
           name: offset
           schema: { type: integer, minimum: 0, default: 0 }
@@ -119,13 +185,43 @@ paths:
           schema: { type: string }
         - in: query
           name: side
-          schema: { type: string, enum: [buy, sell, mixed] }
+          schema: { type: string, enum: [all, buy, sell, mixed] }
         - in: query
           name: period
           schema: { type: string, enum: [7d, 30d, 90d, all], default: 30d }
         - in: query
           name: q
           schema: { type: string }
+        - in: query
+          name: min_notional
+          schema: { type: number, minimum: 0 }
+        - in: query
+          name: max_notional
+          schema: { type: number, minimum: 0 }
+        - in: query
+          name: min_duration_ms
+          schema: { type: number, minimum: 0 }
+        - in: query
+          name: max_duration_ms
+          schema: { type: number, minimum: 0 }
+        - in: query
+          name: min_participation_pct
+          schema: { type: number, minimum: 0 }
+        - in: query
+          name: max_participation_pct
+          schema: { type: number, minimum: 0 }
+        - in: query
+          name: min_cost_bps
+          schema: { type: number }
+        - in: query
+          name: max_cost_bps
+          schema: { type: number }
+        - in: query
+          name: benchmark_type
+          schema: { type: string, enum: [any, inclusive, ex_twap] }
+        - in: query
+          name: coverage
+          schema: { type: string, enum: [any, complete, partial, unavailable] }
       responses:
         "200":
           {

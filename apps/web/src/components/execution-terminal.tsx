@@ -41,6 +41,14 @@ const ShortfallChart = dynamic(
   () => import("./shortfall-chart").then((m) => m.ShortfallChart),
   { ssr: false },
 );
+const OverviewChartSuite = dynamic(
+  () => import("./analytics-charts").then((m) => m.OverviewChartSuite),
+  { ssr: false },
+);
+const MarketChartSuite = dynamic(
+  () => import("./analytics-charts").then((m) => m.MarketChartSuite),
+  { ssr: false },
+);
 type Overview = {
   coverage: Coverage[];
   executions: ExecutionSummary[];
@@ -153,7 +161,7 @@ export function ExecutionTerminal() {
   });
   const marketPage = useQuery({
     queryKey: ["market-performance", market, period, query],
-    enabled: isMarkets,
+    enabled: isMarkets || pathname === "/",
     queryFn: async ({ signal }) => {
       const params = new URLSearchParams({ market, period, q: query });
       const response = await fetch(`/api/v1/markets?${params}`, {
@@ -468,6 +476,7 @@ export function ExecutionTerminal() {
               {isMarkets ? (
                 <MarketIntelligencePanel
                   rows={marketPage.data ?? []}
+                  executions={data?.executions ?? []}
                   loading={marketPage.isPending}
                   error={marketPage.isError}
                 />
@@ -674,6 +683,12 @@ export function ExecutionTerminal() {
                       </div>
                     </div>
                   </section>
+                  {pathname === "/" && (
+                    <OverviewChartSuite
+                      executions={data?.executions ?? []}
+                      markets={marketPage.data ?? []}
+                    />
+                  )}
                   {isExplorer ? (
                     <ExecutionExplorer
                       rows={rows}
@@ -881,10 +896,12 @@ export function ExecutionTerminal() {
 
 function MarketIntelligencePanel({
   rows,
+  executions,
   loading,
   error,
 }: {
   rows: MarketPerformance[];
+  executions: ExecutionSummary[];
   loading: boolean;
   error: boolean;
 }) {
@@ -898,6 +915,7 @@ function MarketIntelligencePanel({
   };
   return (
     <>
+      <MarketChartSuite executions={executions} markets={rows} />
       {error && (
         <div className="inline-alert" role="alert">
           <span className="alert-icon">

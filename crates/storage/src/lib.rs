@@ -161,13 +161,12 @@ pub struct ExecutionFilters {
     pub coverage: Option<String>,
 }
 
-fn execution_filter_clause(
-    path: &str,
-    market: Option<&str>,
-    venue: Option<&str>,
-    side: Option<&str>,
-    period: Option<&str>,
-    query: Option<&str>,
+struct FilterCriteria<'a> {
+    market: Option<&'a str>,
+    venue: Option<&'a str>,
+    side: Option<&'a str>,
+    period: Option<&'a str>,
+    query: Option<&'a str>,
     min_notional: Option<f64>,
     max_notional: Option<f64>,
     min_duration_ms: Option<f64>,
@@ -176,16 +175,66 @@ fn execution_filter_clause(
     max_participation_pct: Option<f64>,
     min_cost_bps: Option<f64>,
     max_cost_bps: Option<f64>,
-    benchmark_type: Option<&str>,
-    coverage: Option<&str>,
-) -> String {
+    benchmark_type: Option<&'a str>,
+    coverage: Option<&'a str>,
+}
+
+impl<'a> From<&'a OverviewFilters> for FilterCriteria<'a> {
+    fn from(filters: &'a OverviewFilters) -> Self {
+        Self {
+            market: filters.market.as_deref(),
+            venue: filters.venue.as_deref(),
+            side: filters.side.as_deref(),
+            period: filters.period.as_deref(),
+            query: filters.query.as_deref(),
+            min_notional: filters.min_notional,
+            max_notional: filters.max_notional,
+            min_duration_ms: filters.min_duration_ms,
+            max_duration_ms: filters.max_duration_ms,
+            min_participation_pct: filters.min_participation_pct,
+            max_participation_pct: filters.max_participation_pct,
+            min_cost_bps: filters.min_cost_bps,
+            max_cost_bps: filters.max_cost_bps,
+            benchmark_type: filters.benchmark_type.as_deref(),
+            coverage: filters.coverage.as_deref(),
+        }
+    }
+}
+
+impl<'a> From<&'a ExecutionFilters> for FilterCriteria<'a> {
+    fn from(filters: &'a ExecutionFilters) -> Self {
+        Self {
+            market: filters.market.as_deref(),
+            venue: filters.venue.as_deref(),
+            side: filters.side.as_deref(),
+            period: filters.period.as_deref(),
+            query: filters.query.as_deref(),
+            min_notional: filters.min_notional,
+            max_notional: filters.max_notional,
+            min_duration_ms: filters.min_duration_ms,
+            max_duration_ms: filters.max_duration_ms,
+            min_participation_pct: filters.min_participation_pct,
+            max_participation_pct: filters.max_participation_pct,
+            min_cost_bps: filters.min_cost_bps,
+            max_cost_bps: filters.max_cost_bps,
+            benchmark_type: filters.benchmark_type.as_deref(),
+            coverage: filters.coverage.as_deref(),
+        }
+    }
+}
+
+fn execution_filter_clause(path: &str, filters: &FilterCriteria<'_>) -> String {
     let mut clauses = Vec::new();
-    for (column, value) in [("market", market), ("venue", venue), ("side", side)] {
+    for (column, value) in [
+        ("market", filters.market),
+        ("venue", filters.venue),
+        ("side", filters.side),
+    ] {
         if let Some(value) = value.filter(|value| !value.is_empty() && *value != "all") {
             clauses.push(format!("{column}='{}'", value.replace('\'', "''")));
         }
     }
-    if let Some(days) = period.and_then(|value| match value {
+    if let Some(days) = filters.period.and_then(|value| match value {
         "7d" => Some(7),
         "30d" => Some(30),
         "90d" => Some(90),
@@ -193,20 +242,23 @@ fn execution_filter_clause(
     }) {
         clauses.push(format!("CAST(end_at AS TIMESTAMP)>=(SELECT CAST(max(end_at) AS TIMESTAMP)-INTERVAL '{days} days' FROM read_parquet('{path}'))"));
     }
-    if let Some(value) = query.filter(|value| !value.is_empty()) {
+    if let Some(value) = filters.query.filter(|value| !value.is_empty()) {
         let value = value.replace('\'', "''").to_lowercase();
         clauses.push(format!("(contains(lower(market),'{value}') OR contains(lower(venue),'{value}') OR contains(lower(address),'{value}') OR contains(lower(execution_id),'{value}'))"));
     }
 
-    let benchmark_cost = if benchmark_type == Some("inclusive") {
+    let benchmark_cost = if filters.benchmark_type == Some("inclusive") {
         "gross_cost_bps"
     } else {
         "gross_cost_bps_ex_twap"
     };
-    if benchmark_type.is_some_and(|value| value != "any") {
+    if filters.benchmark_type.is_some_and(|value| value != "any") {
         clauses.push(format!("{benchmark_cost} IS NOT NULL"));
     }
-    if let Some(value) = coverage.filter(|value| !value.is_empty() && *value != "any") {
+    if let Some(value) = filters
+        .coverage
+        .filter(|value| !value.is_empty() && *value != "any")
+    {
         clauses.push(format!(
             "benchmark_coverage_status='{}'",
             value.replace('\'', "''")
@@ -214,18 +266,22 @@ fn execution_filter_clause(
     }
 
     for (expression, lower, upper) in [
-        ("executed_size * execution_vwap", min_notional, max_notional),
+        (
+            "executed_size * execution_vwap",
+            filters.min_notional,
+            filters.max_notional,
+        ),
         (
             "epoch_ms(end_at)-epoch_ms(start)",
-            min_duration_ms,
-            max_duration_ms,
+            filters.min_duration_ms,
+            filters.max_duration_ms,
         ),
         (
             "participation_pct",
-            min_participation_pct,
-            max_participation_pct,
+            filters.min_participation_pct,
+            filters.max_participation_pct,
         ),
-        (benchmark_cost, min_cost_bps, max_cost_bps),
+        (benchmark_cost, filters.min_cost_bps, filters.max_cost_bps),
     ] {
         if let Some(value) = lower.filter(|value| value.is_finite()) {
             clauses.push(format!("{expression}>={value}"));
@@ -243,47 +299,13 @@ fn execution_filter_clause(
 
 impl OverviewFilters {
     fn clause(&self, path: &str) -> String {
-        execution_filter_clause(
-            path,
-            self.market.as_deref(),
-            self.venue.as_deref(),
-            self.side.as_deref(),
-            self.period.as_deref(),
-            self.query.as_deref(),
-            self.min_notional,
-            self.max_notional,
-            self.min_duration_ms,
-            self.max_duration_ms,
-            self.min_participation_pct,
-            self.max_participation_pct,
-            self.min_cost_bps,
-            self.max_cost_bps,
-            self.benchmark_type.as_deref(),
-            self.coverage.as_deref(),
-        )
+        execution_filter_clause(path, &FilterCriteria::from(self))
     }
 }
 
 impl ExecutionFilters {
     fn clause(&self, path: &str) -> String {
-        execution_filter_clause(
-            path,
-            self.market.as_deref(),
-            self.venue.as_deref(),
-            self.side.as_deref(),
-            self.period.as_deref(),
-            self.query.as_deref(),
-            self.min_notional,
-            self.max_notional,
-            self.min_duration_ms,
-            self.max_duration_ms,
-            self.min_participation_pct,
-            self.max_participation_pct,
-            self.min_cost_bps,
-            self.max_cost_bps,
-            self.benchmark_type.as_deref(),
-            self.coverage.as_deref(),
-        )
+        execution_filter_clause(path, &FilterCriteria::from(self))
     }
 }
 
@@ -1001,6 +1023,7 @@ mod tests {
                 market: None,
                 period: Some("all".into()),
                 query: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -1058,6 +1081,7 @@ mod tests {
                 market: None,
                 period: Some("30d".into()),
                 query: None,
+                ..Default::default()
             },
         )
         .unwrap();

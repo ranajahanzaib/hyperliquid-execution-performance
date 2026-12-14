@@ -447,7 +447,7 @@ export function ExecutionTerminal() {
                   ? "DATA INGESTED"
                   : "AWAITING DATA"}
             </div>
-            <button className="outline-button palette-trigger" type="button" onClick={() => setPaletteOpen(true)} aria-label="Open command palette">
+            <button className="outline-button palette-trigger" type="button" onClick={() => setPaletteOpen(true)} aria-label="Open command palette (⌘K)">
               <Command size={14} /><span>⌘K</span>
             </button>
             <button className="icon-button" type="button" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`} title="Toggle theme">

@@ -161,6 +161,71 @@ pub struct ExecutionFilters {
     pub coverage: Option<String>,
 }
 
+/// Add partition-wide duplicate and identifier-conflict flags, then write a separate rejection sink.
+pub fn finalize_normalized_file(
+    input: &Path,
+    normalized: &Path,
+    rejected: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let normalized_temp = normalized.with_extension("parquet.part");
+    let rejected_temp = rejected.with_extension("parquet.part");
+    if let Some(parent) = normalized.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    if let Some(parent) = rejected.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    for path in [&normalized_temp, &rejected_temp] {
+        if path.exists() {
+            fs::remove_file(path)?;
+        }
+    }
+    let input = sql_path(input);
+    let normalized_temp_sql = sql_path(&normalized_temp);
+    let rejected_temp_sql = sql_path(&rejected_temp);
+    let conn = Connection::open_in_memory()?;
+    conn.execute_batch(&format!(
+        r#"
+        CREATE TEMP TABLE tagged AS
+          WITH identified AS (
+            SELECT *,
+              count(*) OVER (PARTITION BY fill_id) AS identifier_count,
+              count(DISTINCT (coin, dex, asset_class, quote_symbol, timestamp, address, price, size, side, fee, fee_token, twap_id, order_id, trade_id, tx_hash, is_liquidation, crossed))
+                OVER (PARTITION BY fill_id) AS payload_count,
+              row_number() OVER (
+                PARTITION BY fill_id
+                ORDER BY (coin, dex, asset_class, quote_symbol, timestamp, address, price, size, side, fee, fee_token, twap_id, order_id, trade_id, tx_hash, is_liquidation, crossed)
+              ) AS fill_occurrence
+            FROM read_parquet('{input}')
+          ), flagged AS (
+            SELECT *,
+              fill_id IS NOT NULL AND identifier_count > 1 AS is_duplicate_record,
+              fill_id IS NOT NULL AND payload_count > 1 AS has_identifier_conflict,
+              fill_id IS NOT NULL AND identifier_count > 1 AND payload_count = 1 AND fill_occurrence > 1 AS is_duplicate_copy
+            FROM identified
+          ), rejected AS (
+            SELECT *,
+              (NOT coalesce(is_valid_trade, false) OR has_identifier_conflict OR is_duplicate_copy) AS is_rejected,
+              concat_ws(';',
+                CASE WHEN NOT coalesce(is_valid_trade, false) THEN 'invalid_trade' END,
+                CASE WHEN has_identifier_conflict THEN 'identifier_conflict' END,
+                CASE WHEN is_duplicate_copy THEN 'duplicate_record' END
+              ) AS rejection_reason
+            FROM flagged
+          )
+          SELECT * EXCLUDE (identifier_count, payload_count, fill_occurrence) FROM rejected
+        "#
+    ))?;
+    conn.execute_batch(&format!(
+        "COPY (SELECT * EXCLUDE (is_rejected, rejection_reason) FROM tagged WHERE NOT is_rejected) TO '{normalized_temp_sql}' (FORMAT PARQUET, COMPRESSION ZSTD); COPY (SELECT * FROM tagged WHERE is_rejected) TO '{rejected_temp_sql}' (FORMAT PARQUET, COMPRESSION ZSTD)"
+    ))?;
+    fs::rename(&normalized_temp, normalized)?;
+    if rejected_temp.exists() {
+        fs::rename(&rejected_temp, rejected)?;
+    }
+    Ok(())
+}
+
 struct FilterCriteria<'a> {
     market: Option<&'a str>,
     venue: Option<&'a str>,

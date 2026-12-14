@@ -10,9 +10,36 @@ pub enum DatasetKind {
     PerpetualFills,
 }
 
+#[derive(Debug, Clone)]
+pub struct SourceProvenance {
+    pub source_file: String,
+    pub source_revision: String,
+}
+
 /// Validate the observed source contract, standardize side/venue casing, and preserve
 /// every input row with explicit quality flags. Read and write batches bound peak memory.
 pub fn normalize_file(input: &Path, output: &Path, kind: DatasetKind) -> PolarsResult<()> {
+    normalize_file_with_provenance(
+        input,
+        output,
+        kind,
+        &SourceProvenance {
+            source_file: input
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            source_revision: "unresolved-local".into(),
+        },
+    )
+}
+
+pub fn normalize_file_with_provenance(
+    input: &Path,
+    output: &Path,
+    kind: DatasetKind,
+    provenance: &SourceProvenance,
+) -> PolarsResult<()> {
     let input_path = input.to_string_lossy();
     let mut frame =
         LazyFrame::scan_parquet(input_path.as_ref().into(), ScanArgsParquet::default())?;
@@ -20,6 +47,7 @@ pub fn normalize_file(input: &Path, output: &Path, kind: DatasetKind) -> PolarsR
     let required = [
         "coin",
         "dex",
+        "address",
         "asset_class",
         "price",
         "size",
@@ -44,6 +72,35 @@ pub fn normalize_file(input: &Path, output: &Path, kind: DatasetKind) -> PolarsR
             .into(),
         ));
     }
+    let timestamp = match schema.get("timestamp") {
+        Some(DataType::Datetime(_, Some(timezone))) if timezone.as_str() == "UTC" => {
+            col("timestamp")
+        }
+        Some(DataType::Datetime(_, Some(_))) => {
+            col("timestamp").dt().convert_time_zone(TimeZone::UTC)
+        }
+        _ => {
+            return Err(PolarsError::SchemaMismatch(
+                "timestamp must be a timezone-aware datetime".into(),
+            ));
+        }
+    };
+    let maker_taker = if schema.contains("maker_taker") {
+        col("maker_taker").cast(DataType::String)
+    } else if schema.contains("is_maker") {
+        when(col("is_maker").eq(lit(true)))
+            .then(lit("maker"))
+            .when(col("is_maker").eq(lit(false)))
+            .then(lit("taker"))
+            .otherwise(lit(NULL))
+    } else {
+        lit(NULL)
+    };
+    let optional_columns = ["fee", "fee_token", "order_id", "tx_hash"]
+        .into_iter()
+        .filter(|name| !schema.contains(name))
+        .map(|name| lit(NULL).alias(name))
+        .collect::<Vec<_>>();
     let output_path = output.to_path_buf();
     if let Some(parent) = output_path.parent() {
         fs::create_dir_all(parent).map_err(|e| PolarsError::ComputeError(e.to_string().into()))?;
@@ -65,14 +122,40 @@ pub fn normalize_file(input: &Path, output: &Path, kind: DatasetKind) -> PolarsR
             break;
         }
         let height = batch.height();
-        let normalized = batch.lazy().with_columns([
-            col("side").str().to_lowercase().alias("side"),
-            col("dex").str().to_lowercase().alias("dex"),
+        let normalized = batch
+            .lazy()
+            .with_columns(optional_columns.clone())
+            .with_columns([
+                col("side").str().to_lowercase().alias("side"),
+                col("dex").str().to_lowercase().alias("dex"),
+            ]);
+        let normalized = normalized.with_columns([
+            timestamp.clone().alias("timestamp_utc"),
+            concat_str(
+                [
+                    col("dex"),
+                    col("coin"),
+                    col("address"),
+                    col("trade_id").cast(DataType::String),
+                ],
+                "|",
+                false,
+            )
+            .alias("fill_id"),
+            (col("price") * col("size")).alias("executed_notional"),
+            maker_taker.clone().alias("maker_taker"),
+            lit(provenance.source_file.clone()).alias("source_file"),
+            lit(provenance.source_revision.clone()).alias("source_revision"),
             (col("price")
                 .is_not_null()
                 .and(col("size").is_not_null())
                 .and(col("price").gt(lit(0)))
-                .and(col("size").gt(lit(0))))
+                .and(col("size").gt(lit(0)))
+                .and(col("coin").is_not_null())
+                .and(col("dex").is_not_null())
+                .and(col("address").is_not_null())
+                .and(col("trade_id").is_not_null())
+                .and(col("side").eq(lit("buy")).or(col("side").eq(lit("sell")))))
             .alias("is_valid_trade"),
         ]);
         let normalized = match kind {
@@ -153,16 +236,32 @@ mod tests {
         let mut source = df!(
             "coin" => ["BTC", "BTC"],
             "dex" => ["Hyperliquid", "Hyperliquid"],
+            "address" => ["0xabc", "0xabc"],
             "asset_class" => ["perp", "perp"],
             "price" => [100.0, -1.0],
             "size" => [2.0, 3.0],
             "side" => ["BUY", "Sell"],
-            "timestamp" => ["2025-11-18T00:00:00Z", "2025-11-18T00:00:01Z"],
+            "timestamp" => [1_763_438_400_000i64, 1_763_438_401_000i64],
             "trade_id" => [10u64, 11u64],
             "twap_id" => [Some(7u64), Some(7u64)],
             "crossed" => [true, false]
         )
         .unwrap();
+        source
+            .replace(
+                "timestamp",
+                Series::new(
+                    "timestamp".into(),
+                    [1_763_438_400_000i64, 1_763_438_401_000i64],
+                )
+                .cast(&DataType::Datetime(
+                    TimeUnit::Milliseconds,
+                    Some(TimeZone::UTC),
+                ))
+                .unwrap()
+                .into(),
+            )
+            .unwrap();
         ParquetWriter::new(File::create(&input).unwrap())
             .finish(&mut source)
             .unwrap();

@@ -5,4 +5,4 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-polars = { version = "0.55.2", default-features = false, features = ["lazy", "parquet", "strings", "temporal", "streaming", "dtype-decimal"] }
+polars = { version = "0.55.2", default-features = false, features = ["lazy", "parquet", "strings", "concat_str", "temporal", "timezones", "streaming", "dtype-decimal"] }

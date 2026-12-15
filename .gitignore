@@ -81,6 +81,7 @@ data/raw/**
 data/normalized/**
 data/rejected/**
 data/processed/**
+data/manifests/ingestion_runs.jsonl
 !data/raw/.gitkeep
 !data/normalized/.gitkeep
 !data/rejected/.gitkeep

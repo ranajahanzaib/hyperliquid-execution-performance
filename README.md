@@ -62,6 +62,8 @@ The primary source is [Hydromancer Reservoir on Hugging Face](https://huggingfac
 
 The `starter` profile bounds acquisition to the November 2025 TWAP month and, optionally, the Hyperliquid perpetual tape for November 18. The former is about 112 MB and the latter about 454 MB compressed. The monthly TWAP partition extends beyond the one-day tape, so unmatched execution windows remain unbenchmarked.
 
+The `research` profile requires a date range and can limit daily perpetual files to one venue. The `full` profile estimates every partition for the selected dataset and requires `--yes` for downloading; inspect it first with `--dry-run`. Selected Parquet files are transferred whole. Completed downloads and local imports are tracked in `data/manifests/ingestion_runs.jsonl`.
+
 ## Requirements
 
 - Rust stable and Cargo
@@ -101,9 +103,13 @@ Open [http://localhost:3000](http://localhost:3000). The API listens on `127.0.0
 cargo run -p execution-cli -- discover --dataset twap-fills
 cargo run -p execution-cli -- inspect --dataset twap-fills
 cargo run -p execution-cli -- ingest --dataset fills-perp --venue hyperliquid --from 2025-11-18 --to 2025-11-18 --dry-run
+cargo run -p execution-cli -- ingest --profile full --dataset fills-perp --dry-run
 cargo run -p execution-cli -- import --dataset twap-fills --input /path/to/twap_fills_2025-11.parquet
 cargo run -p execution-cli -- normalize --dataset twap-fills
 cargo run -p execution-cli -- reconstruct
+cargo run -p execution-cli -- benchmark
+cargo run -p execution-cli -- validate
+cargo run -p execution-cli -- status
 
 make test
 make lint
@@ -116,7 +122,7 @@ docker compose up --build
 - `crates/domain`: Decimal-based side-adjusted cost formulas and unit cases.
 - `crates/normalization`: Polars schema validation, UTC/provenance canonical fields, accepted/rejected Parquet partitions, and duplicate/conflict flags.
 - `crates/storage`: DuckDB parent-order materialization and exact interval joins.
-- `crates/cli`: source discovery, preview schema inspection, bounded concurrent download, local Parquet import, normalization, and reconstruction commands.
+- `crates/cli`: source discovery, preview schema inspection, starter/research/full acquisition profiles, checksum validation, persistent run history, local import, normalization, materialization, benchmarking, and status commands.
 - `crates/api`: read-only health/readiness, overview, paginated execution list and detail, and market cohort endpoints.
 - `apps/web`: responsive TCA dashboard with shareable URL filters, saved filter presets, venue/side/notional/duration/participation/cost/benchmark/coverage controls, a command palette (`⌘K` or `Ctrl+K`), light and dark themes, execution explorer, parent report with paginated source fills, market leaderboard, and data observatory.
 - `packages/api-client`: API response contracts.

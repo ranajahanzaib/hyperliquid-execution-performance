@@ -5,6 +5,23 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Read Parquet footer metadata and return its declared row count.
+pub fn validate_parquet_file(path: &Path) -> Result<u64, Box<dyn std::error::Error>> {
+    if !path.is_file() {
+        return Err(format!("Parquet file does not exist: {}", path.display()).into());
+    }
+    let connection = Connection::open_in_memory()?;
+    let escaped = sql_path(path);
+    let rows = connection.query_row(
+        &format!(
+            "SELECT coalesce(sum(row_group_num_rows), 0)::UBIGINT FROM (SELECT DISTINCT row_group_id,row_group_num_rows FROM parquet_metadata('{escaped}'))"
+        ),
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(rows)
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ExecutionRow {
     pub execution_id: String,

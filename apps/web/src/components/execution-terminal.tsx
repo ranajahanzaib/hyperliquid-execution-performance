@@ -39,6 +39,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CostPoint } from "./shortfall-chart";
 import { ExecutionExplorer } from "./execution-explorer";
+import { CostAnalysisWorkspace, ResearchWorkspace } from "./analytical-workspaces";
 
 const ShortfallChart = dynamic(
   () => import("./shortfall-chart").then((m) => m.ShortfallChart),
@@ -71,7 +72,7 @@ const nav = [
   { label: "Overview", href: "/", icon: Gauge },
   { label: "Executions", href: "/executions", icon: Layers3 },
   { label: "Market intelligence", href: "/markets", icon: BarChart3 },
-  { label: "Cost analysis", href: "/costs", icon: Activity },
+  { label: "Cost analysis", href: "/cost-analysis", icon: Activity },
   { label: "Research", href: "/research", icon: FileSearch2 },
   { label: "Data observatory", href: "/data", icon: Database },
 ];
@@ -92,9 +93,13 @@ const copy: Record<string, { title: string; subtitle: string }> = {
     title: "Cost analysis",
     subtitle: "Side-adjusted implementation shortfall and recorded fees.",
   },
+  "/cost-analysis": {
+    title: "Cost analysis",
+    subtitle: "Compare benchmark cost, fees, and execution cohorts.",
+  },
   "/research": {
-    title: "Research workspace",
-    subtitle: "Explore historical performance by market, size, and period.",
+    title: "Research Lab",
+    subtitle: "Configure reproducible studies of observed execution outcomes.",
   },
   "/data": {
     title: "Data observatory",
@@ -229,6 +234,8 @@ export function ExecutionTerminal() {
   const isExplorer = pathname === "/executions";
   const isMarkets = pathname === "/markets";
   const isDataPage = pathname === "/data";
+  const isCostAnalysis = pathname === "/costs" || pathname === "/cost-analysis";
+  const isResearchPage = pathname === "/research";
   const paramsForFilters = apiFilterParams(filters);
   const overview = useQuery({
     queryKey: ["overview", filters],
@@ -496,6 +503,10 @@ export function ExecutionTerminal() {
               loading={overview.isPending}
               error={error}
             />
+          ) : isCostAnalysis ? (
+            <CostAnalysisWorkspace />
+          ) : isResearchPage ? (
+            <ResearchWorkspace />
           ) : (
             <>
               <section className="filters" aria-label="Dashboard filters">

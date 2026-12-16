@@ -183,6 +183,7 @@ struct Filters {
 struct DetailFilters {
     offset: Option<u64>,
     limit: Option<u64>,
+    include_analysis: Option<bool>,
 }
 #[derive(Deserialize, Default)]
 struct ExecutionFilters {
@@ -377,6 +378,7 @@ async fn execution_detail(
             &id,
             filters.offset.unwrap_or(0),
             filters.limit.unwrap_or(250),
+            filters.include_analysis.unwrap_or(true),
         )
     })
     .await;

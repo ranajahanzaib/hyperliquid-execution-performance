@@ -55,6 +55,41 @@ export type ChildFill = {
   notional: string;
   fee: string | null;
   fee_currency: string | null;
+  maker_taker: "maker" | "taker" | null;
+  cumulative_size: string;
+  cumulative_vwap: string;
+  cumulative_pct: string;
+};
+
+export type FeeBreakdown = {
+  currency: string;
+  amount: string;
+  fill_count: number;
+};
+
+export type MakerTakerBreakdown = {
+  classification: string;
+  fill_count: number;
+  executed_size: string;
+};
+
+export type MarketSeriesPoint = {
+  timestamp: string;
+  market_vwap: string | null;
+  market_volume: string | null;
+  market_quote_volume: string | null;
+  cumulative_market_volume: string | null;
+  cumulative_execution_size: string | null;
+  cumulative_participation_pct: string | null;
+};
+
+export type ExecutionMarkout = {
+  horizon_minutes: number;
+  observation_time: string | null;
+  reference: string;
+  price: string | null;
+  favorable_move_quote: string | null;
+  favorable_move_bps: string | null;
 };
 
 export type ExecutionDetail = {
@@ -63,6 +98,11 @@ export type ExecutionDetail = {
   fill_count: number;
   offset: number;
   limit: number;
+  fee_breakdown: FeeBreakdown[];
+  maker_taker_breakdown: MakerTakerBreakdown[];
+  market_series: MarketSeriesPoint[];
+  market_series_truncated: boolean;
+  markouts: ExecutionMarkout[];
 };
 
 export type ExecutionPage = {

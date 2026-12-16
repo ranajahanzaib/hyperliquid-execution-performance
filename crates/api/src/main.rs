@@ -7,8 +7,11 @@ use axum::{
     routing::get,
 };
 use serde::Deserialize;
-use std::{net::SocketAddr, path::PathBuf, time::Duration};
-use tokio::net::TcpListener;
+use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+use tokio::{
+    net::TcpListener,
+    sync::{OwnedSemaphorePermit, Semaphore},
+};
 use tower_http::{
     compression::CompressionLayer,
     cors::{AllowOrigin, CorsLayer},
@@ -23,6 +26,18 @@ const MAX_QUERY_PARAMETERS: usize = 32;
 #[derive(Clone)]
 struct AppState {
     data_root: PathBuf,
+    query_slots: Arc<Semaphore>,
+}
+
+fn query_slot(
+    state: &AppState,
+) -> Result<OwnedSemaphorePermit, (StatusCode, Json<serde_json::Value>)> {
+    state.query_slots.clone().try_acquire_owned().map_err(|_| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"analytical query capacity reached"})),
+        )
+    })
 }
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -33,6 +48,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         data_root: std::env::var_os("EXECUTION_DATA_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("data")),
+        query_slots: Arc::new(Semaphore::new(4)),
     };
     let request_id_header = axum::http::HeaderName::from_static("x-request-id");
     let app = Router::new()
@@ -301,11 +317,15 @@ async fn overview(
     State(state): State<AppState>,
     Query(filters): Query<Filters>,
 ) -> Result<Json<execution_storage::Overview>, (StatusCode, Json<serde_json::Value>)> {
+    let permit = query_slot(&state)?;
     let root = state.data_root;
     validate_filter_values(&filters.values)?;
     let filters = overview_storage_filters(filters.values);
-    let result =
-        tokio::task::spawn_blocking(move || execution_storage::overview(&root, &filters)).await;
+    let result = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        execution_storage::overview(&root, &filters)
+    })
+    .await;
     match result {
         Ok(Ok(value)) => Ok(Json(value)),
         Ok(Err(e)) => Err((
@@ -333,9 +353,11 @@ async fn executions(
         ));
     }
     validate_filter_values(&filters.values)?;
+    let permit = query_slot(&state)?;
     let root = state.data_root;
     let filter = execution_storage_filters(filters.values);
     let result = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         execution_storage::list_executions(
             &root,
             &filter,
@@ -371,8 +393,10 @@ async fn execution_detail(
             "limit must be between 1 and 1000 and offset must not exceed 1000000",
         ));
     }
+    let permit = query_slot(&state)?;
     let root = state.data_root;
     let result = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         execution_storage::execution_detail(
             &root,
             &id,
@@ -405,11 +429,14 @@ async fn markets(
 ) -> Result<Json<Vec<execution_storage::MarketPerformance>>, (StatusCode, Json<serde_json::Value>)>
 {
     validate_filter_values(&filters.values)?;
+    let permit = query_slot(&state)?;
     let root = state.data_root;
     let filter = execution_storage_filters(filters.values);
-    let result =
-        tokio::task::spawn_blocking(move || execution_storage::market_performance(&root, &filter))
-            .await;
+    let result = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        execution_storage::market_performance(&root, &filter)
+    })
+    .await;
     match result {
         Ok(Ok(value)) => Ok(Json(value)),
         Ok(Err(e)) => Err((

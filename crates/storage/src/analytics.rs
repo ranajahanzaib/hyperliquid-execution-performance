@@ -54,7 +54,7 @@ fn build_tables(data_root: &Path, executions: &Path, stage: &Path) -> Result<()>
     };
     if has_any_parquet(&source) {
         conn.execute_batch(&format!(
-            "CREATE TEMP VIEW trades AS SELECT lower(dex) AS venue,coin AS market, timestamp AS observed_at, CAST(timestamp AS DATE) AS trade_date, CAST(trade_id AS VARCHAR) AS trade_id,lower(side) AS side,price,size FROM read_parquet('{}',union_by_name=true) WHERE {} AND asset_class='perp' AND price>0 AND size>0;",
+            "CREATE TEMP VIEW trades AS SELECT lower(dex) AS venue,coin AS market, timestamp AS observed_at, CAST(CAST(timestamp AS TIMESTAMP) AS DATE) AS trade_date, CAST(trade_id AS VARCHAR) AS trade_id,lower(side) AS side,price,size FROM read_parquet('{}',union_by_name=true) WHERE {} AND asset_class='perp' AND price>0 AND size>0;",
             sql_path(&source.join("**/*.parquet")), canonical
         ))?;
     } else {
@@ -87,7 +87,7 @@ fn build_tables(data_root: &Path, executions: &Path, stage: &Path) -> Result<()>
         stage,
         "market_aggregates",
         r#"
-        SELECT venue,market,date_trunc('minute',observed_at) AS minute,
+        SELECT venue,market,date_trunc('minute',CAST(observed_at AS TIMESTAMP)) AS minute,
           sum(size) AS base_volume,sum(price*size) AS quote_volume,
           sum(price*size)/nullif(sum(size),0) AS vwap,count(*)::UBIGINT AS trade_count
         FROM tape GROUP BY 1,2,3 ORDER BY 1,2,3
@@ -126,7 +126,7 @@ fn build_tables(data_root: &Path, executions: &Path, stage: &Path) -> Result<()>
         "execution_markouts",
         r#"
         WITH targets AS (
-          SELECT e.*,h.horizon_minutes,e.end_at+h.horizon_minutes*INTERVAL '1 minute' AS target
+          SELECT e.*,h.horizon_minutes,CAST(e.end_at AS TIMESTAMP)+h.horizon_minutes*INTERVAL '1 minute' AS target
           FROM executions e CROSS JOIN (VALUES (1),(5),(15),(30),(60)) h(horizon_minutes)
         ), observations AS (
           SELECT t.*,CASE WHEN m.minute<t.target+INTERVAL '1 minute' THEN m.minute END AS observation_time,
@@ -161,7 +161,7 @@ fn build_tables(data_root: &Path, executions: &Path, stage: &Path) -> Result<()>
         stage,
         "market_performance_daily",
         r#"
-        SELECT CAST(end_at AS DATE) AS day,market,venue,quote_symbol,count(*)::UBIGINT AS execution_count,
+        SELECT CAST(CAST(end_at AS TIMESTAMP) AS DATE) AS day,market,venue,quote_symbol,count(*)::UBIGINT AS execution_count,
           count(gross_cost_bps_ex_twap)::UBIGINT AS benchmarked_count,
           sum(executed_size*execution_vwap) AS executed_notional,
           median(gross_cost_bps_ex_twap) AS median_cost_bps,
@@ -175,7 +175,7 @@ fn build_tables(data_root: &Path, executions: &Path, stage: &Path) -> Result<()>
         stage,
         "execution_cost_distributions",
         r#"
-        SELECT CAST(end_at AS DATE) AS day,market,venue,quote_symbol,side,b.benchmark_type,
+        SELECT CAST(CAST(end_at AS TIMESTAMP) AS DATE) AS day,market,venue,quote_symbol,side,b.benchmark_type,
           count(b.cost_bps)::UBIGINT AS sample_count,
           quantile_cont(b.cost_bps,0.25) AS p25_bps,median(b.cost_bps) AS p50_bps,
           quantile_cont(b.cost_bps,0.75) AS p75_bps,quantile_cont(b.cost_bps,0.95) AS p95_bps
@@ -189,7 +189,7 @@ fn build_tables(data_root: &Path, executions: &Path, stage: &Path) -> Result<()>
         stage,
         "hourly_execution_statistics",
         r#"
-        SELECT date_trunc('hour',end_at) AS hour,market,venue,quote_symbol,side,
+        SELECT date_trunc('hour',CAST(end_at AS TIMESTAMP)) AS hour,market,venue,quote_symbol,side,
           count(*)::UBIGINT AS execution_count,count(gross_cost_bps_ex_twap)::UBIGINT AS benchmarked_count,
           sum(executed_size*execution_vwap) AS executed_notional,median(gross_cost_bps_ex_twap) AS median_cost_bps
         FROM executions GROUP BY 1,2,3,4,5 ORDER BY 1,2,3,4,5

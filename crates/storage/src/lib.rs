@@ -62,6 +62,10 @@ pub struct ChildFill {
     pub notional: String,
     pub fee: Option<String>,
     pub fee_currency: Option<String>,
+    pub maker_taker: Option<String>,
+    pub cumulative_size: String,
+    pub cumulative_vwap: String,
+    pub cumulative_pct: String,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ExecutionDetail {
@@ -70,6 +74,42 @@ pub struct ExecutionDetail {
     pub fill_count: u64,
     pub offset: u64,
     pub limit: u64,
+    pub fee_breakdown: Vec<FeeBreakdown>,
+    pub maker_taker_breakdown: Vec<MakerTakerBreakdown>,
+    pub market_series: Vec<MarketSeriesPoint>,
+    pub market_series_truncated: bool,
+    pub markouts: Vec<ExecutionMarkout>,
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct FeeBreakdown {
+    pub currency: String,
+    pub amount: String,
+    pub fill_count: u64,
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct MakerTakerBreakdown {
+    pub classification: String,
+    pub fill_count: u64,
+    pub executed_size: String,
+}
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct MarketSeriesPoint {
+    pub timestamp: String,
+    pub market_vwap: Option<String>,
+    pub market_volume: Option<String>,
+    pub market_quote_volume: Option<String>,
+    pub cumulative_market_volume: Option<String>,
+    pub cumulative_execution_size: Option<String>,
+    pub cumulative_participation_pct: Option<String>,
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ExecutionMarkout {
+    pub horizon_minutes: u32,
+    pub observation_time: Option<String>,
+    pub reference: String,
+    pub price: Option<String>,
+    pub favorable_move_quote: Option<String>,
+    pub favorable_move_bps: Option<String>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ExecutionPage {
@@ -462,6 +502,7 @@ pub fn execution_detail(
     execution_id: &str,
     offset: u64,
     limit: u64,
+    include_analysis: bool,
 ) -> DuckResult<Option<ExecutionDetail>> {
     let rows_path = data_root.join("processed/executions.parquet");
     if !rows_path.exists() {
@@ -519,7 +560,21 @@ pub fn execution_detail(
     let twap_id = sql_path(Path::new(&twap_id));
     let count = conn.query_row(&format!("SELECT count(*)::UBIGINT FROM read_parquet('{}', union_by_name=true) WHERE lower(dex)='{}' AND lower(address)='{}' AND coin='{}' AND CAST(twap_id AS VARCHAR)='{}' AND coalesce(is_liquidation,false)=false AND asset_class='perp' AND lower(side) IN ('buy','sell') AND price>0 AND size>0", source_path, venue,address,market,twap_id), [], |r|r.get(0))?;
     let limit = limit.clamp(1, 1000);
-    let mut stmt = conn.prepare(&format!("SELECT timestamp::VARCHAR,order_id::VARCHAR,trade_id::VARCHAR,tx_hash::VARCHAR,lower(side),price::VARCHAR,size::VARCHAR,(price*size)::VARCHAR,fee::VARCHAR,fee_token::VARCHAR FROM read_parquet('{}', union_by_name=true) WHERE lower(dex)='{}' AND lower(address)='{}' AND coin='{}' AND CAST(twap_id AS VARCHAR)='{}' AND coalesce(is_liquidation,false)=false AND asset_class='perp' AND lower(side) IN ('buy','sell') AND price>0 AND size>0 ORDER BY timestamp,trade_id LIMIT {} OFFSET {}", source_path,venue,address,market,twap_id,limit,offset))?;
+    let mut schema = conn.prepare(&format!(
+        "DESCRIBE SELECT * FROM read_parquet('{}', union_by_name=true)",
+        source_path
+    ))?;
+    let columns = schema
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    let maker_expr = if columns.iter().any(|name| name == "maker_taker") {
+        "lower(maker_taker::VARCHAR)"
+    } else if columns.iter().any(|name| name == "is_maker") {
+        "CASE WHEN is_maker THEN 'maker' WHEN is_maker IS FALSE THEN 'taker' END"
+    } else {
+        "NULL::VARCHAR"
+    };
+    let mut stmt = conn.prepare(&format!("SELECT timestamp::VARCHAR,order_id::VARCHAR,trade_id::VARCHAR,tx_hash::VARCHAR,lower(side),price::VARCHAR,size::VARCHAR,(price*size)::VARCHAR,fee::VARCHAR,fee_token::VARCHAR,{maker_expr},(sum(size) OVER fill_order)::VARCHAR,(sum(price*size) OVER fill_order / nullif(sum(size) OVER fill_order,0))::VARCHAR,(sum(size) OVER fill_order / nullif(sum(size) OVER (),0)*100)::VARCHAR FROM read_parquet('{}', union_by_name=true) WHERE lower(dex)='{}' AND lower(address)='{}' AND coin='{}' AND CAST(twap_id AS VARCHAR)='{}' AND coalesce(is_liquidation,false)=false AND asset_class='perp' AND lower(side) IN ('buy','sell') AND price>0 AND size>0 WINDOW fill_order AS (ORDER BY timestamp,trade_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) ORDER BY timestamp,trade_id LIMIT {} OFFSET {}", source_path,venue,address,market,twap_id,limit,offset))?;
     let fills = stmt
         .query_map([], |r| {
             Ok(ChildFill {
@@ -533,16 +588,284 @@ pub fn execution_detail(
                 notional: r.get(7)?,
                 fee: r.get(8)?,
                 fee_currency: r.get(9)?,
+                maker_taker: r.get(10)?,
+                cumulative_size: r.get(11)?,
+                cumulative_vwap: r.get(12)?,
+                cumulative_pct: r.get(13)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
+    let fee_breakdown = if include_analysis {
+        execution_fee_breakdown(&conn, &source_path, &venue, &address, &market, &twap_id)?
+    } else {
+        vec![]
+    };
+    let maker_taker_breakdown = if include_analysis {
+        execution_maker_taker_breakdown(
+            &conn,
+            &source_path,
+            &venue,
+            &address,
+            &market,
+            &twap_id,
+            maker_expr,
+        )?
+    } else {
+        vec![]
+    };
+    let market_series = if include_analysis {
+        execution_market_series(data_root, &execution)?
+    } else {
+        vec![]
+    };
+    let markouts = if include_analysis {
+        execution_markouts(data_root, &execution)?
+    } else {
+        vec![]
+    };
+    let market_series_truncated = market_series.len() >= 5000;
     Ok(Some(ExecutionDetail {
         execution,
         fills,
         fill_count: count,
         offset,
         limit,
+        fee_breakdown,
+        maker_taker_breakdown,
+        market_series,
+        market_series_truncated,
+        markouts,
     }))
+}
+
+fn execution_fee_breakdown(
+    conn: &Connection,
+    source_path: &str,
+    venue: &str,
+    address: &str,
+    market: &str,
+    twap_id: &str,
+) -> DuckResult<Vec<FeeBreakdown>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT coalesce(fee_token::VARCHAR,'unknown'),sum(fee)::VARCHAR,count(*)::UBIGINT FROM read_parquet('{source_path}',union_by_name=true) WHERE lower(dex)='{venue}' AND lower(address)='{address}' AND coin='{market}' AND CAST(twap_id AS VARCHAR)='{twap_id}' AND coalesce(is_liquidation,false)=false AND asset_class='perp' AND lower(side) IN ('buy','sell') AND price>0 AND size>0 AND fee IS NOT NULL GROUP BY fee_token ORDER BY fee_token"
+    ))?;
+    stmt.query_map([], |row| {
+        Ok(FeeBreakdown {
+            currency: row.get(0)?,
+            amount: row.get(1)?,
+            fill_count: row.get(2)?,
+        })
+    })?
+    .collect()
+}
+
+fn execution_maker_taker_breakdown(
+    conn: &Connection,
+    source_path: &str,
+    venue: &str,
+    address: &str,
+    market: &str,
+    twap_id: &str,
+    maker_expr: &str,
+) -> DuckResult<Vec<MakerTakerBreakdown>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT coalesce({maker_expr},'unknown'),count(*)::UBIGINT,sum(size)::VARCHAR FROM read_parquet('{source_path}',union_by_name=true) WHERE lower(dex)='{venue}' AND lower(address)='{address}' AND coin='{market}' AND CAST(twap_id AS VARCHAR)='{twap_id}' AND coalesce(is_liquidation,false)=false AND asset_class='perp' AND lower(side) IN ('buy','sell') AND price>0 AND size>0 GROUP BY 1 ORDER BY 1"
+    ))?;
+    stmt.query_map([], |row| {
+        Ok(MakerTakerBreakdown {
+            classification: row.get(0)?,
+            fill_count: row.get(1)?,
+            executed_size: row.get(2)?,
+        })
+    })?
+    .collect()
+}
+
+fn execution_market_series(
+    data_root: &Path,
+    execution: &ExecutionRow,
+) -> DuckResult<Vec<MarketSeriesPoint>> {
+    let raw_market = data_root.join("raw/fills_perp");
+    let normalized_market = data_root.join("normalized/fills_perp");
+    let (market_root, market_filter) = if has_complete_mirror(&raw_market, &normalized_market) {
+        (
+            normalized_market,
+            "m.is_canonical_trade=true AND coalesce(m.is_valid_trade,true)",
+        )
+    } else {
+        (
+            raw_market,
+            "m.crossed=true AND lower(m.side) IN ('buy','sell')",
+        )
+    };
+    if !has_any_parquet(&market_root) {
+        return Ok(vec![]);
+    }
+    let raw_twap = data_root.join("raw/twap_fills");
+    let normalized_twap = data_root.join("normalized/twap_fills");
+    let (twap_root, twap_filter) = if has_complete_mirror(&raw_twap, &normalized_twap) {
+        (normalized_twap, "AND coalesce(is_valid_trade,true)")
+    } else {
+        (raw_twap, "")
+    };
+    let Some((venue, address, market, twap_id)) = parse_execution_id(&execution.execution_id)
+    else {
+        return Ok(vec![]);
+    };
+    let conn = Connection::open_in_memory()?;
+    let sql = format!(
+        r#"
+        WITH market_minutes AS (
+          SELECT date_trunc('minute',m.timestamp) AS minute,
+            sum(m.price*m.size)/nullif(sum(m.size),0) AS market_vwap,
+            sum(m.size) AS market_volume,
+            sum(m.price*m.size) AS market_quote_volume
+          FROM read_parquet('{}',union_by_name=true) m
+          WHERE lower(m.dex)=lower(?) AND m.coin=? AND {} AND m.price>0 AND m.size>0
+            AND m.timestamp BETWEEN CAST(? AS TIMESTAMP) AND CAST(? AS TIMESTAMP)+INTERVAL '1 HOUR'
+          GROUP BY 1
+        ), execution_minutes AS (
+          SELECT date_trunc('minute',timestamp) AS minute,sum(size) AS executed_size
+          FROM read_parquet('{}',union_by_name=true)
+          WHERE lower(dex)=lower(?) AND lower(address)=lower(?) AND coin=? AND CAST(twap_id AS VARCHAR)=?
+            AND coalesce(is_liquidation,false)=false AND asset_class='perp' AND lower(side) IN ('buy','sell')
+            AND price>0 AND size>0 {} AND timestamp BETWEEN CAST(? AS TIMESTAMP) AND CAST(? AS TIMESTAMP)
+          GROUP BY 1
+        ), timeline AS (
+          SELECT coalesce(m.minute,e.minute) AS minute,m.market_vwap,m.market_volume,m.market_quote_volume,e.executed_size
+          FROM market_minutes m FULL OUTER JOIN execution_minutes e USING(minute)
+        ), running AS (
+          SELECT *,sum(coalesce(market_volume,0)) OVER (ORDER BY minute ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS cumulative_market_volume,
+            sum(coalesce(executed_size,0)) OVER (ORDER BY minute ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS cumulative_execution_size
+          FROM timeline
+        )
+        SELECT minute::VARCHAR,market_vwap::VARCHAR,market_volume::VARCHAR,market_quote_volume::VARCHAR,
+          nullif(cumulative_market_volume,0)::VARCHAR,nullif(cumulative_execution_size,0)::VARCHAR,
+          (cumulative_execution_size/nullif(cumulative_market_volume,0)*100)::VARCHAR
+        FROM running ORDER BY minute LIMIT 5000
+        "#,
+        sql_path(&market_root.join("**/*.parquet")),
+        market_filter,
+        sql_path(&twap_root.join("**/*.parquet")),
+        twap_filter
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    stmt.query_map(
+        duckdb::params![
+            venue,
+            execution.market,
+            execution.start,
+            execution.end,
+            venue,
+            address,
+            market,
+            twap_id,
+            execution.start,
+            execution.end
+        ],
+        |row| {
+            Ok(MarketSeriesPoint {
+                timestamp: row.get(0)?,
+                market_vwap: row.get(1)?,
+                market_volume: row.get(2)?,
+                market_quote_volume: row.get(3)?,
+                cumulative_market_volume: row.get(4)?,
+                cumulative_execution_size: row.get(5)?,
+                cumulative_participation_pct: row.get(6)?,
+            })
+        },
+    )?
+    .collect()
+}
+
+fn execution_markouts(
+    data_root: &Path,
+    execution: &ExecutionRow,
+) -> DuckResult<Vec<ExecutionMarkout>> {
+    let raw_market = data_root.join("raw/fills_perp");
+    let normalized_market = data_root.join("normalized/fills_perp");
+    let (market_root, market_filter) = if has_complete_mirror(&raw_market, &normalized_market) {
+        (
+            normalized_market,
+            "m.is_canonical_trade=true AND coalesce(m.is_valid_trade,true)",
+        )
+    } else {
+        (
+            raw_market,
+            "m.crossed=true AND lower(m.side) IN ('buy','sell')",
+        )
+    };
+    if !has_any_parquet(&market_root) {
+        return Ok([1, 5, 15, 30, 60]
+            .into_iter()
+            .map(|horizon_minutes| ExecutionMarkout {
+                horizon_minutes,
+                observation_time: None,
+                reference: "parent execution VWAP; first canonical minute VWAP at or after horizon"
+                    .into(),
+                price: None,
+                favorable_move_quote: None,
+                favorable_move_bps: None,
+            })
+            .collect());
+    }
+    let sql = format!(
+        r#"
+        WITH market_minutes AS (
+          SELECT date_trunc('minute',m.timestamp) AS minute,sum(m.price*m.size)/nullif(sum(m.size),0) AS price
+          FROM read_parquet('{}',union_by_name=true) m
+          WHERE lower(m.dex)=lower(?) AND m.coin=? AND {} AND m.price>0 AND m.size>0
+            AND m.timestamp BETWEEN CAST(? AS TIMESTAMP) AND CAST(? AS TIMESTAMP)+INTERVAL '61 MINUTES'
+          GROUP BY 1
+        ), horizons(horizon) AS (VALUES (1),(5),(15),(30),(60))
+        SELECT horizon,observation.minute::VARCHAR,observation.price::VARCHAR,
+          ((observation.price-CAST(? AS DECIMAL(38,10)))*CAST(? AS DECIMAL(38,10))*CAST(? AS DECIMAL(2,0)))::VARCHAR,
+          (((observation.price-CAST(? AS DECIMAL(38,10)))/nullif(CAST(? AS DECIMAL(38,10)),0))*CAST(? AS DECIMAL(2,0))*10000)::VARCHAR
+        FROM horizons
+        LEFT JOIN LATERAL (
+          SELECT minute,price FROM market_minutes
+          WHERE minute>=CAST(? AS TIMESTAMP)+horizon*INTERVAL '1 MINUTE'
+          ORDER BY minute LIMIT 1
+        ) observation ON true
+        ORDER BY horizon
+        "#,
+        sql_path(&market_root.join("**/*.parquet")),
+        market_filter
+    );
+    let conn = Connection::open_in_memory()?;
+    let mut stmt = conn.prepare(&sql)?;
+    let side_direction = match execution.side.as_str() {
+        "buy" => Some(1i32),
+        "sell" => Some(-1i32),
+        _ => None,
+    };
+    stmt.query_map(
+        duckdb::params![
+            execution.venue,
+            execution.market,
+            execution.end,
+            execution.end,
+            execution.execution_vwap,
+            execution.executed_size,
+            side_direction,
+            execution.execution_vwap,
+            execution.execution_vwap,
+            side_direction,
+            execution.end
+        ],
+        |row| {
+            Ok(ExecutionMarkout {
+                horizon_minutes: row.get(0)?,
+                observation_time: row.get(1)?,
+                price: row.get(2)?,
+                favorable_move_quote: row.get(3)?,
+                favorable_move_bps: row.get(4)?,
+                reference: "parent execution VWAP; first canonical minute VWAP at or after horizon"
+                    .into(),
+            })
+        },
+    )?
+    .collect()
 }
 
 /// Aggregate execution outcomes without combining venues or quote currencies.
@@ -1168,7 +1491,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(recent.stats.total_orders, 1);
-        let detail = super::execution_detail(&root, "hyperliquid:0xabc:BTC:7", 0, 1)
+        let detail = super::execution_detail(&root, "hyperliquid:0xabc:BTC:7", 0, 1, true)
             .unwrap()
             .unwrap();
         assert_eq!(detail.fill_count, 2);

@@ -30,6 +30,7 @@ import {
   SlidersHorizontal,
   Command,
   Moon,
+  Printer,
   Sun,
   X,
 } from "lucide-react";
@@ -51,6 +52,10 @@ const OverviewChartSuite = dynamic(
 );
 const MarketChartSuite = dynamic(
   () => import("./analytics-charts").then((m) => m.MarketChartSuite),
+  { ssr: false },
+);
+const ExecutionReportCharts = dynamic(
+  () => import("./execution-report-charts").then((m) => m.ExecutionReportCharts),
   { ssr: false },
 );
 type Overview = {
@@ -291,7 +296,7 @@ export function ExecutionTerminal() {
     enabled: isDetail && Boolean(executionId),
     queryFn: async ({ signal }) => {
       const response = await fetch(
-        `/api/v1/executions/${encodeURIComponent(executionId)}`,
+        `/api/v1/executions/${encodeURIComponent(executionId)}?limit=1000`,
         { signal, cache: "no-store" },
       );
       if (!response.ok)
@@ -493,7 +498,9 @@ export function ExecutionTerminal() {
           </div>
           {isDetail ? (
             <ExecutionReport
+              key={executionId}
               execution={selectedExecution}
+              detail={detail.data ?? null}
               executionId={executionId}
               loading={detail.isPending}
             />
@@ -1215,13 +1222,22 @@ function Kpi({
 
 function ExecutionReport({
   execution,
+  detail,
   executionId,
   loading,
 }: {
   execution: ExecutionSummary | null;
+  detail: ExecutionDetail | null;
   executionId: string;
   loading: boolean;
 }) {
+  const [selectedFill, setSelectedFill] = useState<string | null>(null);
+  const [fillOffset, setFillOffset] = useState(0);
+  const selectFill = (id: string) => {
+    setSelectedFill(id);
+    const index = detail?.fills.findIndex((fill, fillIndex) => (fill.trade_id ?? fill.child_order_id ?? `${fill.timestamp}-${fillIndex}`) === id) ?? -1;
+    if (index >= 0) setFillOffset(Math.floor(index / 100) * 100);
+  };
   if (loading)
     return (
       <div className="panel report-empty" role="status">
@@ -1261,6 +1277,7 @@ function ExecutionReport({
         <span className="report-id">
           PARENT ID <code>{execution.execution_id}</code>
         </span>
+        <button type="button" className="outline-button report-print" onClick={() => window.print()}><Printer size={14}/> Print report</button>
       </div>
       <section className="panel report-overview">
         <div className="report-title">
@@ -1320,6 +1337,12 @@ function ExecutionReport({
           icon={<ShieldCheck size={16} />}
         />
       </section>
+      <ExecutionReportCharts
+        execution={execution}
+        detail={detail}
+        selectedFill={selectedFill}
+        onSelectFill={selectFill}
+      />
       <section className="report-grid">
         <div className="panel report-benchmark">
           <div className="panel-heading">
@@ -1447,14 +1470,13 @@ function ExecutionReport({
             </div>
           </div>
         </div>
-        <ChildFillTable executionId={executionId} />
+        <ChildFillTable executionId={executionId} execution={execution} initialDetail={detail} offset={fillOffset} onOffsetChange={setFillOffset} selectedFill={selectedFill} onSelectFill={selectFill} />
       </section>
     </div>
   );
 }
 
-function ChildFillTable({ executionId }: { executionId: string }) {
-  const [offset, setOffset] = useState(0);
+function ChildFillTable({ executionId, execution, initialDetail, offset, onOffsetChange, selectedFill, onSelectFill }: { executionId: string; execution: ExecutionSummary; initialDetail: ExecutionDetail | null; offset: number; onOffsetChange: (offset: number) => void; selectedFill: string | null; onSelectFill: (id: string) => void }) {
   const pageSize = 100;
   const fills = useQuery({
     queryKey: ["execution-fills", executionId, offset],
@@ -1464,12 +1486,14 @@ function ChildFillTable({ executionId }: { executionId: string }) {
         limit: String(pageSize),
       });
       const response = await fetch(
-        `/api/v1/executions/${encodeURIComponent(executionId)}?${params}`,
+        `/api/v1/executions/${encodeURIComponent(executionId)}?${params}&include_analysis=false`,
         { signal, cache: "no-store" },
       );
       if (!response.ok) throw new Error("Unable to load source fills");
       return (await response.json()) as ExecutionDetail;
     },
+    initialData: offset === 0 && initialDetail ? { ...initialDetail, fills: initialDetail.fills.slice(0, pageSize), limit: pageSize } : undefined,
+    staleTime: 30_000,
   });
   const detail = fills.data;
   return (
@@ -1499,15 +1523,23 @@ function ChildFillTable({ executionId }: { executionId: string }) {
                 <th scope="col" className="numeric">
                   NOTIONAL
                 </th>
-                <th scope="col" className="numeric">
-                  FEE
-                </th>
+                <th scope="col">MAKER / TAKER</th>
+                <th scope="col" className="numeric">CUMULATIVE SIZE</th>
+                <th scope="col" className="numeric">CUMULATIVE VWAP</th>
+                <th scope="col" className="numeric">BENCHMARK DEVIATION</th>
+                <th scope="col" className="numeric">FEE</th>
                 <th scope="col">CHILD ORDER / TRADE</th>
               </tr>
             </thead>
             <tbody>
-              {(detail?.fills ?? []).map((fill: ChildFill, index: number) => (
-                <tr key={`${fill.trade_id ?? "trade"}-${index}`}>
+              {(detail?.fills ?? []).map((fill: ChildFill, index: number) => {
+                const fillKey = fill.trade_id ?? fill.child_order_id ?? `${fill.timestamp}-${index}`;
+                const benchmark = Number(execution.market_vwap_ex_twap ?? execution.market_vwap);
+                const price = Number(fill.price);
+                const deviation = execution.side !== "mixed" && Number.isFinite(benchmark) && benchmark > 0 && Number.isFinite(price)
+                  ? (price - benchmark) / benchmark * (execution.side === "sell" ? -1 : 1) * 10_000
+                  : null;
+                return <tr key={fillKey} className={selectedFill === fillKey ? "fill-row-selected" : "fill-row-selectable"} aria-selected={selectedFill === fillKey} tabIndex={0} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelectFill(fillKey); } }} onClick={() => onSelectFill(fillKey)}>
                   <td>
                     <time dateTime={fill.timestamp}>
                       {new Date(fill.timestamp).toLocaleString("en-GB", {
@@ -1523,6 +1555,10 @@ function ChildFillTable({ executionId }: { executionId: string }) {
                   <td className="numeric">{fmt(fill.price, 10)}</td>
                   <td className="numeric">{fmt(fill.quantity, 10)}</td>
                   <td className="numeric">{fmt(fill.notional, 10)}</td>
+                  <td>{fill.maker_taker ?? "Unavailable"}</td>
+                  <td className="numeric">{fmt(fill.cumulative_size, 10)} <small>({fmt(fill.cumulative_pct, 2)}%)</small></td>
+                  <td className="numeric">{fmt(fill.cumulative_vwap, 10)}</td>
+                  <td className="numeric">{deviation == null ? "Unavailable" : `${fmt(deviation, 4)} bps`}</td>
                   <td className="numeric">
                     {fill.fee == null
                       ? "—"
@@ -1530,11 +1566,11 @@ function ChildFillTable({ executionId }: { executionId: string }) {
                   </td>
                   <td>
                     <code className="fill-identifiers">
-                      {fill.child_order_id ?? "—"} / {fill.trade_id ?? "—"}
+                      {fill.child_order_id ?? "—"} / {fill.trade_id ?? "—"} / {fill.transaction_hash ?? "—"}
                     </code>
                   </td>
-                </tr>
-              ))}
+                </tr>;
+              })}
             </tbody>
           </table>
           {detail?.fills.length === 0 && (
@@ -1555,7 +1591,7 @@ function ChildFillTable({ executionId }: { executionId: string }) {
           <button
             className="filter-button"
             disabled={offset === 0 || fills.isPending}
-            onClick={() => setOffset(Math.max(0, offset - pageSize))}
+            onClick={() => onOffsetChange(Math.max(0, offset - pageSize))}
             aria-label="Previous fill page"
           >
             <ChevronLeft size={15} />
@@ -1572,7 +1608,7 @@ function ChildFillTable({ executionId }: { executionId: string }) {
               offset + pageSize >= detail.fill_count ||
               fills.isPending
             }
-            onClick={() => setOffset(offset + pageSize)}
+            onClick={() => onOffsetChange(offset + pageSize)}
             aria-label="Next fill page"
           >
             <ChevronRight size={15} />

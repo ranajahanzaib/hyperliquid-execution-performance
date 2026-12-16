@@ -166,10 +166,14 @@ paths:
         - in: query
           name: limit
           schema: { type: integer, minimum: 1, maximum: 1000, default: 250 }
+        - in: query
+          name: include_analysis
+          description: Set false on additional fill pages that do not need market timeline, fee and maker-taker breakdown, or markout data.
+          schema: { type: boolean, default: true }
       responses:
         "200":
           {
-            description: Execution summary and one bounded page of source child fills.,
+            description: Execution summary, one bounded page of source fills, and optional market timeline, fee and maker-taker breakdowns, and post-execution markouts.,
           }
         "404": { description: Execution ID is not in the materialized table. }
         "400": { description: Invalid fill page limits or oversized query. }

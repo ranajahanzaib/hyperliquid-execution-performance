@@ -143,11 +143,8 @@ export type ApiError = { error: string; detail?: string };
 
 export type PageRequest = { offset?: number; limit?: number };
 export type ExecutionListRequest = ExecutionFilters & PageRequest;
-export type MarkoutRequest = ExecutionFilters & {
-  horizon_minutes?: number[];
-  reference?: "execution_vwap" | "arrival_price";
-};
-export type ReplayRequest = { from?: string; to?: string; include_market?: boolean };
+export type MarkoutRequest = ExecutionFilters;
+export type ReplayRequest = PageRequest & { from?: string; to?: string; include_market?: boolean };
 export type CompareRequest = { execution_ids: string[]; benchmark_type?: Exclude<BenchmarkType, "any"> };
 export type ResearchRequest = {
   query: string;
@@ -157,13 +154,19 @@ export type ResearchRequest = {
 };
 export type CostAnalyticsRequest = ExecutionFilters & {
   group_by?: "market" | "venue" | "side" | "day";
-  bucket_count?: number;
+  bucket_width?: number;
 };
 export type DataQualityRequest = PageRequest & { dataset?: string; severity?: "info" | "warning" | "error" };
 
 export type MarkoutResult = { execution_id: string; markouts: ExecutionMarkout[] };
-export type ReplayEvent = { timestamp: string; fill: ChildFill; market_vwap: string | null };
-export type ReplayResult = { execution: ExecutionSummary; events: ReplayEvent[]; market_series: MarketSeriesPoint[] };
+export type ReplayEvent = { timestamp: string; fill: Omit<ChildFill, "cumulative_pct">; market_vwap: string | null };
+export type ReplayResult = {
+  execution: Pick<ExecutionSummary, "execution_id" | "market" | "venue" | "start" | "quote_symbol">;
+  events: ReplayEvent[];
+  market_series: MarketSeriesPoint[];
+  next_offset: number | null;
+  market_series_truncated: boolean;
+};
 export type CostAnalyticsRow = {
   key: string;
   execution_count: number;
@@ -173,13 +176,18 @@ export type CostAnalyticsRow = {
   notional_weighted_cost_bps: string | null;
   quote_symbol: string;
 };
-export type CostAnalytics = { benchmark_type: Exclude<BenchmarkType, "any">; rows: CostAnalyticsRow[] };
+export type AnalyticsResult<T> = { benchmark_type: Exclude<BenchmarkType, "any">; rows: T[]; methodology_version: string; truncated: boolean };
+export type CostAnalytics = AnalyticsResult<CostAnalyticsRow>;
+export type DistributionRow = { market: string; venue: string; quote_symbol: string; lower_bps: string; upper_bps: string; sample_count: number };
+export type HeatmapRow = { market: string; venue: string; quote_symbol: string; weekday: number; hour: number; sample_count: number; median_cost_bps: string | null };
+export type ParticipationRow = { market: string; venue: string; quote_symbol: string; side: Side; sample_count: number; median_participation_pct: string | null; p75_participation_pct: string | null };
+export type MarkoutRow = { market: string; venue: string; quote_symbol: string; side: Side; horizon_minutes: number; sample_count: number; weighted_markout_bps: string | null };
 export type ComparisonResult = { items: ExecutionSummary[]; benchmark_type: Exclude<BenchmarkType, "any"> };
 export type ResearchResult = { query: string; items: ExecutionSummary[]; total: number; methodology: string };
 export type DataQualityIssue = {
   issue_id: string;
   dataset: string;
-  source_file: string;
+  source_file: string | null;
   row_number: number | null;
   severity: "info" | "warning" | "error";
   code: string;
@@ -247,6 +255,12 @@ export function createApiClient(options: ApiClientOptions = {}) {
     return payload as TResponse;
   }
 
+  async function csv(path: string): Promise<string> {
+    const response = await request(`${baseUrl}${path}`, { headers: options.headers });
+    if (!response.ok) throw new ApiClientError(response.status, await response.json().catch(() => undefined));
+    return response.text();
+  }
+
   return {
     health: () => get<{ status: string }>("/api/v1/health"),
     ready: () => get<{ status: string }>("/api/v1/ready"),
@@ -255,15 +269,30 @@ export function createApiClient(options: ApiClientOptions = {}) {
     execution: (id: string, params: PageRequest & { include_analysis?: boolean } = {}) =>
       get<ExecutionDetail>(`/api/v1/executions/${encodeURIComponent(id)}${queryString(params)}`),
     markets: (filters: ExecutionFilters = {}) => get<MarketPerformance[]>(`/api/v1/markets${queryString(filters)}`),
+    market: (id: string) => get<{ market: string; cohorts: MarketPerformance[] }>(`/api/v1/markets/${encodeURIComponent(id)}`),
+    marketPerformance: (id: string, filters: ExecutionFilters = {}) =>
+      get<MarketPerformance[]>(`/api/v1/markets/${encodeURIComponent(id)}/performance${queryString(filters)}`),
+    metadata: () => get<{ api_version: string; methodology_version: string; coverage: Coverage[]; markout_horizons_minutes: number[] }>("/api/v1/metadata"),
+    coverage: () => get<Coverage[]>("/api/v1/coverage"),
+    fills: (id: string, params: PageRequest = {}) =>
+      get<{ execution_id: string; items: ChildFill[]; total: number; offset: number; limit: number }>(`/api/v1/executions/${encodeURIComponent(id)}/fills${queryString(params)}`),
+    trajectory: (id: string) =>
+      get<{ execution_id: string; market_series: MarketSeriesPoint[]; truncated: boolean }>(`/api/v1/executions/${encodeURIComponent(id)}/trajectory`),
+    benchmarks: (id: string) => get<Pick<ExecutionSummary, "market_vwap" | "market_trade_volume" | "market_vwap_ex_twap" | "market_trade_volume_ex_twap" | "gross_cost_bps" | "gross_cost_bps_ex_twap" | "trade_id_match_coverage_pct"> & { execution_id: string; coverage: string }>(`/api/v1/executions/${encodeURIComponent(id)}/benchmarks`),
     replay: (id: string, params: ReplayRequest = {}) =>
       get<ReplayResult>(`/api/v1/executions/${encodeURIComponent(id)}/replay${queryString(params)}`),
-    executionMarkouts: (id: string, params: MarkoutRequest = {}) =>
-      get<MarkoutResult>(`/api/v1/executions/${encodeURIComponent(id)}/markouts${queryString(params)}`),
-    markouts: (params: MarkoutRequest = {}) => get<MarkoutResult[]>(`/api/v1/analytics/markouts${queryString(params)}`),
+    executionMarkouts: (id: string) =>
+      get<MarkoutResult>(`/api/v1/executions/${encodeURIComponent(id)}/markouts`),
+    markouts: (params: MarkoutRequest = {}) => get<AnalyticsResult<MarkoutRow>>(`/api/v1/analytics/markouts${queryString(params)}`),
     costs: (params: CostAnalyticsRequest = {}) => get<CostAnalytics>(`/api/v1/analytics/costs${queryString(params)}`),
+    distributions: (params: CostAnalyticsRequest = {}) => get<AnalyticsResult<DistributionRow>>(`/api/v1/analytics/distributions${queryString(params)}`),
+    heatmap: (params: ExecutionFilters = {}) => get<AnalyticsResult<HeatmapRow>>(`/api/v1/analytics/heatmap${queryString(params)}`),
+    participation: (params: ExecutionFilters = {}) => get<AnalyticsResult<ParticipationRow>>(`/api/v1/analytics/participation${queryString(params)}`),
     compare: (body: CompareRequest) => post<CompareRequest, ComparisonResult>("/api/v1/compare", body),
     research: (body: ResearchRequest) => post<ResearchRequest, ResearchResult>("/api/v1/research", body),
     dataQuality: (params: DataQualityRequest = {}) => get<DataQualityResult>(`/api/v1/data/quality${queryString(params)}`),
+    ingestionRuns: (params: PageRequest = {}) => get<{ items: Record<string, unknown>[]; total: number; offset: number; limit: number }>(`/api/v1/data/ingestion-runs${queryString(params)}`),
+    exportExecutions: (params: ExecutionFilters = {}) => csv(`/api/v1/export/executions${queryString(params)}`),
   };
 }
 

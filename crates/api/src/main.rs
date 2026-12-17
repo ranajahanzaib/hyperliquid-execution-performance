@@ -60,6 +60,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/executions", get(executions))
         .route("/api/v1/executions/{id}", get(execution_detail))
         .route("/api/v1/markets", get(markets))
+        .merge(analytics::router())
         .with_state(state)
         .layer(middleware::from_fn(cache_policy))
         .layer(middleware::from_fn(query_complexity_limit))
@@ -90,7 +91,7 @@ fn cors_layer() -> Result<CorsLayer, Box<dyn std::error::Error>> {
         .collect::<Result<Vec<_>, _>>()?;
     Ok(CorsLayer::new()
         .allow_origin(AllowOrigin::list(origins))
-        .allow_methods([Method::GET, Method::OPTIONS])
+        .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
         .allow_headers([
             header::CONTENT_TYPE,
             header::ACCEPT,
@@ -123,6 +124,9 @@ async fn cache_policy(request: axum::extract::Request, next: Next) -> Response {
     let path = request.uri().path().to_owned();
     let mut response = next.run(request).await;
     let policy = if !response.status().is_success()
+        || path.contains("/export/")
+        || path.ends_with("/compare")
+        || path.ends_with("/research")
         || path == "/healthz"
         || path.ends_with("/health")
         || path.ends_with("/ready")
@@ -458,3 +462,6 @@ fn query_error(message: &str) -> (StatusCode, Json<serde_json::Value>) {
         Json(serde_json::json!({"error":"invalid query","detail":message})),
     )
 }
+mod analytics;
+
+type ApiFailure = (StatusCode, Json<serde_json::Value>);

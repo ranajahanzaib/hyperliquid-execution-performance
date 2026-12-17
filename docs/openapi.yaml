@@ -2,10 +2,55 @@ openapi: 3.1.0
 info:
   title: Execution Intelligence API
   version: 0.1.0
-  description: Read-only local analytics for reconstructed Hyperliquid TWAP executions.
+  description: Local analytics for reconstructed Hyperliquid TWAP executions.
 servers:
   - url: http://127.0.0.1:8080
 components:
+  schemas:
+    Error: {"type":"object","properties":{"error":{"type":"string"},"detail":{"type":"string"}},"required":["error"]}
+    ExecutionSummary: {"type":"object","properties":{"execution_id":{"type":"string"},"address":{"type":"string"},"market":{"type":"string"},"venue":{"type":"string"},"side":{"type":"string"},"start":{"type":"string"},"end":{"type":"string"},"executed_size":{"type":"string"},"execution_vwap":{"type":"string"},"quote_symbol":{"type":"string"},"benchmark_coverage_status":{"type":"string"},"fill_count":{"type":"integer","minimum":0},"market_vwap":{"type":["string","null"]},"market_trade_volume":{"type":["string","null"]},"gross_cost_quote":{"type":["string","null"]},"gross_cost_bps":{"type":["string","null"]},"fees_quote":{"type":["string","null"]},"all_in_cost_quote":{"type":["string","null"]},"participation_pct":{"type":["string","null"]},"market_vwap_ex_twap":{"type":["string","null"]},"market_trade_volume_ex_twap":{"type":["string","null"]},"gross_cost_quote_ex_twap":{"type":["string","null"]},"gross_cost_bps_ex_twap":{"type":["string","null"]},"all_in_cost_quote_ex_twap":{"type":["string","null"]},"trade_id_match_coverage_pct":{"type":["string","null"]}}}
+    ChildFill: {"type":"object","properties":{"timestamp":{"type":"string"},"side":{"type":"string"},"price":{"type":"string"},"quantity":{"type":"string"},"notional":{"type":"string"},"cumulative_size":{"type":"string"},"cumulative_vwap":{"type":"string"},"cumulative_pct":{"type":"string"},"child_order_id":{"type":["string","null"]},"trade_id":{"type":["string","null"]},"transaction_hash":{"type":["string","null"]},"fee":{"type":["string","null"]},"fee_currency":{"type":["string","null"]},"maker_taker":{"type":["string","null"]}}}
+    MarketSeriesPoint: {"type":"object","properties":{"timestamp":{"type":"string"},"market_vwap":{"type":["string","null"]},"market_volume":{"type":["string","null"]},"market_quote_volume":{"type":["string","null"]},"cumulative_market_volume":{"type":["string","null"]},"cumulative_execution_size":{"type":["string","null"]},"cumulative_participation_pct":{"type":["string","null"]}}}
+    ExecutionMarkout: {"type":"object","properties":{"horizon_minutes":{"type":"integer","minimum":0},"observation_time":{"type":["string","null"]},"reference":{"type":"string"},"price":{"type":["string","null"]},"favorable_move_quote":{"type":["string","null"]},"favorable_move_bps":{"type":["string","null"]}}}
+    Coverage: {"type":"object","properties":{"dataset":{"type":"string"},"source_revision":{"type":"string"},"first_timestamp":{"type":["string","null"]},"last_timestamp":{"type":["string","null"]},"row_count":{"type":"integer","minimum":0},"file_count":{"type":"integer","minimum":0},"bytes":{"type":"integer","minimum":0},"last_ingested_at":{"type":["string","null"]},"files":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"revision":{"type":"string"},"size_bytes":{"type":"integer","minimum":0},"sha256":{"type":"string"},"retrieved_at":{"type":["string","null"]}}}}}}
+    MarketPerformance: {"type":"object","properties":{"market":{"type":"string"},"venue":{"type":"string"},"quote_symbol":{"type":"string"},"execution_count":{"type":"integer","minimum":0},"benchmarked_execution_count":{"type":"integer","minimum":0},"executed_notional":{"type":"string"},"median_cost_bps":{"type":["string","null"]},"notional_weighted_cost_bps":{"type":["string","null"]},"favorable_execution_rate_pct":{"type":["string","null"]},"median_observed_duration_ms":{"type":["string","null"]}}}
+    Page: {"type":"object","properties":{"items":{"type":"array","items":{"type":"object"}},"total":{"type":"integer","minimum":0},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":0}}}
+    ComparisonRequest: {"type":"object","properties":{"execution_ids":{"type":"array","items":{"type":"string"},"minItems":2,"maxItems":20,"uniqueItems":true},"benchmark_type":{"type":"string","enum":["inclusive","ex_twap"]}},"required":["execution_ids"]}
+    ResearchRequest: {"type":"object","properties":{"query":{"type":"string","maxLength":256},"filters":{"type":"object"},"execution_ids":{"type":"array","items":{"type":"string"},"maxItems":100,"uniqueItems":true},"benchmark_type":{"type":"string","enum":["inclusive","ex_twap"]}},"required":["query"]}
+    Comparison: {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/ExecutionSummary"}},"benchmark_type":{"type":"string"}}}
+    Research: {"type":"object","properties":{"query":{"type":"string"},"items":{"type":"array","items":{"$ref":"#/components/schemas/ExecutionSummary"}},"total":{"type":"integer","minimum":0},"methodology":{"type":"string"}}}
+    ExecutionFills: {"type":"object","properties":{"execution_id":{"type":"string"},"items":{"type":"array","items":{"$ref":"#/components/schemas/ChildFill"}},"total":{"type":"integer","minimum":0},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":0}}}
+    Trajectory: {"type":"object","properties":{"execution_id":{"type":"string"},"market_series":{"type":"array","items":{"$ref":"#/components/schemas/MarketSeriesPoint"}},"truncated":{"type":"boolean"}}}
+    ExecutionMarkouts: {"type":"object","properties":{"execution_id":{"type":"string"},"markouts":{"type":"array","items":{"$ref":"#/components/schemas/ExecutionMarkout"}}}}
+    Replay: {"type":"object","properties":{"execution":{"type":"object","properties":{"execution_id":{"type":"string"},"market":{"type":"string"},"venue":{"type":"string"},"start":{"type":"string"},"quote_symbol":{"type":"string"}}},"events":{"type":"array","items":{"type":"object","properties":{"timestamp":{"type":"string"},"fill":{"type":"object","description":"Observed fill fields, excluding final cumulative percentage."},"market_vwap":{"type":["string","null"]}}}},"market_series":{"type":"array","items":{"$ref":"#/components/schemas/MarketSeriesPoint"}},"next_offset":{"type":["integer","null"]},"market_series_truncated":{"type":"boolean"}}}
+    Analytics: {"type":"object","properties":{"benchmark_type":{"type":"string","enum":["inclusive","ex_twap"]},"methodology_version":{"type":"string"},"truncated":{"type":"boolean"},"rows":{"type":"array","items":{"type":"object"}}}}
+  parameters:
+    Id: {"name":"id","in":"path","required":true,"schema":{"type":"string","maxLength":256}}
+    Offset: {"name":"offset","in":"query","schema":{"type":"integer","minimum":0,"maximum":1000000,"default":0}}
+    Limit: {"name":"limit","in":"query","schema":{"type":"integer","minimum":1,"maximum":250,"default":100}}
+    FillLimit: {"name":"limit","in":"query","schema":{"type":"integer","minimum":1,"maximum":1000,"default":100}}
+    market: {"name":"market","in":"query","schema":{"type":"string"}}
+    venue: {"name":"venue","in":"query","schema":{"type":"string"}}
+    side: {"name":"side","in":"query","schema":{"type":"string","enum":["all","buy","sell","mixed"]}}
+    period: {"name":"period","in":"query","schema":{"type":"string","enum":["7d","30d","90d","all"]}}
+    q: {"name":"q","in":"query","schema":{"type":"string"}}
+    benchmark_type: {"name":"benchmark_type","in":"query","schema":{"type":"string","enum":["any","inclusive","ex_twap"]}}
+    coverage: {"name":"coverage","in":"query","schema":{"type":"string","enum":["any","complete","partial","unavailable"]}}
+    min_notional: {"name":"min_notional","in":"query","schema":{"type":"number"}}
+    max_notional: {"name":"max_notional","in":"query","schema":{"type":"number"}}
+    min_duration_ms: {"name":"min_duration_ms","in":"query","schema":{"type":"number"}}
+    max_duration_ms: {"name":"max_duration_ms","in":"query","schema":{"type":"number"}}
+    min_participation_pct: {"name":"min_participation_pct","in":"query","schema":{"type":"number"}}
+    max_participation_pct: {"name":"max_participation_pct","in":"query","schema":{"type":"number"}}
+    min_cost_bps: {"name":"min_cost_bps","in":"query","schema":{"type":"number"}}
+    max_cost_bps: {"name":"max_cost_bps","in":"query","schema":{"type":"number"}}
+    group_by: {"name":"group_by","in":"query","schema":{"type":"string","enum":["market","venue","side","day"]}}
+    bucket_width: {"name":"bucket_width","in":"query","schema":{"type":"number"}}
+    from: {"name":"from","in":"query","schema":{"type":"string","format":"date-time"}}
+    to: {"name":"to","in":"query","schema":{"type":"string","format":"date-time"}}
+    include_market: {"name":"include_market","in":"query","schema":{"type":"boolean"}}
+    dataset: {"name":"dataset","in":"query","schema":{"type":"string"}}
+    severity: {"name":"severity","in":"query","schema":{"type":"string","enum":["info","warning","error"]}}
   headers:
     X-Request-Id:
       description: Request identifier propagated from the request or generated by the API.
@@ -231,3 +276,456 @@ paths:
           {
             description: Bounded cohort summaries with valid benchmark sample counts.,
           }
+
+  /api/v1/metadata:
+    get:
+      summary: Service metadata and dataset coverage
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema: {"type":"object"}
+        "400":
+          description: Invalid parameters or export exceeds the row limit
+        "404":
+          description: Requested resource not found
+        "503":
+          description: Analytical query capacity exhausted
+  /api/v1/coverage:
+    get:
+      summary: Local dataset coverage
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema: {"type":"array","items":{"$ref":"#/components/schemas/Coverage"}}
+        "400":
+          description: Invalid parameters or export exceeds the row limit
+        "404":
+          description: Requested resource not found
+        "503":
+          description: Analytical query capacity exhausted
+  /api/v1/markets/{id}:
+    get:
+      summary: Market and venue cohorts
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema: {"type":"object","properties":{"market":{"type":"string"},"cohorts":{"type":"array","items":{"$ref":"#/components/schemas/MarketPerformance"}}}}
+        "400":
+          description: Invalid parameters or export exceeds the row limit
+        "404":
+          description: Requested resource not found
+        "503":
+          description: Analytical query capacity exhausted
+  /api/v1/markets/{id}/performance:
+    get:
+      summary: Market performance cohorts
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/market'
+        - $ref: '#/components/parameters/venue'
+        - $ref: '#/components/parameters/side'
+        - $ref: '#/components/parameters/period'
+        - $ref: '#/components/parameters/q'
+        - $ref: '#/components/parameters/benchmark_type'
+        - $ref: '#/components/parameters/coverage'
+        - $ref: '#/components/parameters/min_notional'
+        - $ref: '#/components/parameters/max_notional'
+        - $ref: '#/components/parameters/min_duration_ms'
+        - $ref: '#/components/parameters/max_duration_ms'
+        - $ref: '#/components/parameters/min_participation_pct'
+        - $ref: '#/components/parameters/max_participation_pct'
+        - $ref: '#/components/parameters/min_cost_bps'
+        - $ref: '#/components/parameters/max_cost_bps'
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema: {"type":"array","items":{"$ref":"#/components/schemas/MarketPerformance"}}
+        "400":
+          description: Invalid parameters or export exceeds the row limit
+        "404":
+          description: Requested resource not found
+        "503":
+          description: Analytical query capacity exhausted
+  /api/v1/executions/{id}/fills:
+    get:
+      summary: Page through source fills
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/FillLimit'
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ExecutionFills"}
+        "400":
+          description: Invalid parameters or export exceeds the row limit
+        "404":
+          description: Requested resource not found
+        "503":
+          description: Analytical query capacity exhausted
+  /api/v1/executions/{id}/trajectory:
+    get:
+      summary: Execution market trajectory
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Trajectory"}
+        "400":
+          description: Invalid parameters or export exceeds the row limit
+        "404":
+          description: Requested resource not found
+        "503":
+          description: Analytical query capacity exhausted
+  /api/v1/executions/{id}/benchmarks:
+    get:
+      summary: Execution benchmarks and coverage
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema: {"type":"object"}
+        "400":
+          description: Invalid parameters or export exceeds the row limit
+        "404":
+          description: Requested resource not found
+        "503":
+          description: Analytical query capacity exhausted
+  /api/v1/executions/{id}/markouts:
+    get:
+      summary: Post execution markouts
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/ExecutionMarkouts"}
+        "400":
+          description: Invalid parameters or export exceeds the row limit
+        "404":
+          description: Requested resource not found
+        "503":
+          description: Analytical query capacity exhausted
+  /api/v1/executions/{id}/replay:
+    get:
+      summary: Replay observed fills and completed market minutes
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/FillLimit'
+        - $ref: '#/components/parameters/from'
+        - $ref: '#/components/parameters/to'
+        - $ref: '#/components/parameters/include_market'
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Replay"}
+        "400":
+          description: Invalid parameters or export exceeds the row limit
+        "404":
+          description: Requested resource not found
+        "503":
+          description: Analytical query capacity exhausted
+  /api/v1/analytics/costs:
+    get:
+      summary: Filtered costs aggregates, capped at 1000 rows
+      parameters:
+        - $ref: '#/components/parameters/market'
+        - $ref: '#/components/parameters/venue'
+        - $ref: '#/components/parameters/side'
+        - $ref: '#/components/parameters/period'
+        - $ref: '#/components/parameters/q'
+        - $ref: '#/components/parameters/benchmark_type'
+        - $ref: '#/components/parameters/coverage'
+        - $ref: '#/components/parameters/min_notional'
+        - $ref: '#/components/parameters/max_notional'
+        - $ref: '#/components/parameters/min_duration_ms'
+        - $ref: '#/components/parameters/max_duration_ms'
+        - $ref: '#/components/parameters/min_participation_pct'
+        - $ref: '#/components/parameters/max_participation_pct'
+        - $ref: '#/components/parameters/min_cost_bps'
+        - $ref: '#/components/parameters/max_cost_bps'
+        - $ref: '#/components/parameters/group_by'
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Analytics"}
+        "400":
+          description: Invalid parameters or export exceeds the row limit
+        "404":
+          description: Requested resource not found
+        "503":
+          description: Analytical query capacity exhausted
+  /api/v1/analytics/distributions:
+    get:
+      summary: Filtered distributions aggregates, capped at 1000 rows
+      parameters:
+        - $ref: '#/components/parameters/market'
+        - $ref: '#/components/parameters/venue'
+        - $ref: '#/components/parameters/side'
+        - $ref: '#/components/parameters/period'
+        - $ref: '#/components/parameters/q'
+        - $ref: '#/components/parameters/benchmark_type'
+        - $ref: '#/components/parameters/coverage'
+        - $ref: '#/components/parameters/min_notional'
+        - $ref: '#/components/parameters/max_notional'
+        - $ref: '#/components/parameters/min_duration_ms'
+        - $ref: '#/components/parameters/max_duration_ms'
+        - $ref: '#/components/parameters/min_participation_pct'
+        - $ref: '#/components/parameters/max_participation_pct'
+        - $ref: '#/components/parameters/min_cost_bps'
+        - $ref: '#/components/parameters/max_cost_bps'
+        - $ref: '#/components/parameters/bucket_width'
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Analytics"}
+        "400":
+          description: Invalid parameters or export exceeds the row limit
+        "404":
+          description: Requested resource not found
+        "503":
+          description: Analytical query capacity exhausted
+  /api/v1/analytics/heatmap:
+    get:
+      summary: Filtered heatmap aggregates, capped at 1000 rows
+      parameters:
+        - $ref: '#/components/parameters/market'
+        - $ref: '#/components/parameters/venue'
+        - $ref: '#/components/parameters/side'
+        - $ref: '#/components/parameters/period'
+        - $ref: '#/components/parameters/q'
+        - $ref: '#/components/parameters/benchmark_type'
+        - $ref: '#/components/parameters/coverage'
+        - $ref: '#/components/parameters/min_notional'
+        - $ref: '#/components/parameters/max_notional'
+        - $ref: '#/components/parameters/min_duration_ms'
+        - $ref: '#/components/parameters/max_duration_ms'
+        - $ref: '#/components/parameters/min_participation_pct'
+        - $ref: '#/components/parameters/max_participation_pct'
+        - $ref: '#/components/parameters/min_cost_bps'
+        - $ref: '#/components/parameters/max_cost_bps'
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Analytics"}
+        "400":
+          description: Invalid parameters or export exceeds the row limit
+        "404":
+          description: Requested resource not found
+        "503":
+          description: Analytical query capacity exhausted
+  /api/v1/analytics/participation:
+    get:
+      summary: Filtered participation aggregates, capped at 1000 rows
+      parameters:
+        - $ref: '#/components/parameters/market'
+        - $ref: '#/components/parameters/venue'
+        - $ref: '#/components/parameters/side'
+        - $ref: '#/components/parameters/period'
+        - $ref: '#/components/parameters/q'
+        - $ref: '#/components/parameters/benchmark_type'
+        - $ref: '#/components/parameters/coverage'
+        - $ref: '#/components/parameters/min_notional'
+        - $ref: '#/components/parameters/max_notional'
+        - $ref: '#/components/parameters/min_duration_ms'
+        - $ref: '#/components/parameters/max_duration_ms'
+        - $ref: '#/components/parameters/min_participation_pct'
+        - $ref: '#/components/parameters/max_participation_pct'
+        - $ref: '#/components/parameters/min_cost_bps'
+        - $ref: '#/components/parameters/max_cost_bps'
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Analytics"}
+        "400":
+          description: Invalid parameters or export exceeds the row limit
+        "404":
+          description: Requested resource not found
+        "503":
+          description: Analytical query capacity exhausted
+  /api/v1/analytics/markouts:
+    get:
+      summary: Filtered markouts aggregates, capped at 1000 rows
+      parameters:
+        - $ref: '#/components/parameters/market'
+        - $ref: '#/components/parameters/venue'
+        - $ref: '#/components/parameters/side'
+        - $ref: '#/components/parameters/period'
+        - $ref: '#/components/parameters/q'
+        - $ref: '#/components/parameters/benchmark_type'
+        - $ref: '#/components/parameters/coverage'
+        - $ref: '#/components/parameters/min_notional'
+        - $ref: '#/components/parameters/max_notional'
+        - $ref: '#/components/parameters/min_duration_ms'
+        - $ref: '#/components/parameters/max_duration_ms'
+        - $ref: '#/components/parameters/min_participation_pct'
+        - $ref: '#/components/parameters/max_participation_pct'
+        - $ref: '#/components/parameters/min_cost_bps'
+        - $ref: '#/components/parameters/max_cost_bps'
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Analytics"}
+        "400":
+          description: Invalid parameters or export exceeds the row limit
+        "404":
+          description: Requested resource not found
+        "503":
+          description: Analytical query capacity exhausted
+  /api/v1/compare:
+    post:
+      summary: Compare selected executions
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/ComparisonRequest"}
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Comparison"}
+        "400":
+          description: Invalid parameters or export exceeds the row limit
+        "404":
+          description: Requested resource not found
+        "503":
+          description: Analytical query capacity exhausted
+  /api/v1/research:
+    post:
+      summary: Search executions using deterministic filters
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"$ref": "#/components/schemas/ResearchRequest"}
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Research"}
+        "400":
+          description: Invalid parameters or export exceeds the row limit
+        "404":
+          description: Requested resource not found
+        "503":
+          description: Analytical query capacity exhausted
+  /api/v1/data/manifest:
+    get:
+      summary: Local source manifests
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema: {"type":"array","items":{"$ref":"#/components/schemas/Coverage"}}
+        "400":
+          description: Invalid parameters or export exceeds the row limit
+        "404":
+          description: Requested resource not found
+        "503":
+          description: Analytical query capacity exhausted
+  /api/v1/data/quality:
+    get:
+      summary: Page through materialized quality issues
+      parameters:
+        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/dataset'
+        - $ref: '#/components/parameters/severity'
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Page"}
+        "400":
+          description: Invalid parameters or export exceeds the row limit
+        "404":
+          description: Requested resource not found
+        "503":
+          description: Analytical query capacity exhausted
+  /api/v1/data/ingestion-runs:
+    get:
+      summary: Page through ingestion events, newest first
+      parameters:
+        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema: {"$ref":"#/components/schemas/Page"}
+        "400":
+          description: Invalid parameters or export exceeds the row limit
+        "404":
+          description: Requested resource not found
+        "503":
+          description: Analytical query capacity exhausted
+  /api/v1/export/executions:
+    get:
+      summary: Export filtered executions as CSV, up to 10000 rows
+      parameters:
+        - $ref: '#/components/parameters/market'
+        - $ref: '#/components/parameters/venue'
+        - $ref: '#/components/parameters/side'
+        - $ref: '#/components/parameters/period'
+        - $ref: '#/components/parameters/q'
+        - $ref: '#/components/parameters/benchmark_type'
+        - $ref: '#/components/parameters/coverage'
+        - $ref: '#/components/parameters/min_notional'
+        - $ref: '#/components/parameters/max_notional'
+        - $ref: '#/components/parameters/min_duration_ms'
+        - $ref: '#/components/parameters/max_duration_ms'
+        - $ref: '#/components/parameters/min_participation_pct'
+        - $ref: '#/components/parameters/max_participation_pct'
+        - $ref: '#/components/parameters/min_cost_bps'
+        - $ref: '#/components/parameters/max_cost_bps'
+      responses:
+        "200":
+          description: Successful response
+          content:
+            text/csv:
+              schema: {"type":"string"}
+        "400":
+          description: Invalid parameters or export exceeds the row limit
+        "404":
+          description: Requested resource not found
+        "503":
+          description: Analytical query capacity exhausted

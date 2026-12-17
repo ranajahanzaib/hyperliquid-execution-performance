@@ -1,4 +1,5 @@
 mod analytics;
+pub mod endpoints;
 mod query;
 
 pub use analytics::current as analytics_directory;
@@ -446,7 +447,7 @@ impl ExecutionFilters {
     }
 }
 
-fn execution_table(data_root: &Path) -> PathBuf {
+pub fn execution_snapshot(data_root: &Path) -> PathBuf {
     analytics_directory(data_root)
         .map(|generation| generation.join("executions.parquet"))
         .unwrap_or_else(|| data_root.join("processed/executions.parquet"))
@@ -459,7 +460,49 @@ pub fn list_executions(
     offset: u64,
     limit: u64,
 ) -> DuckResult<ExecutionPage> {
-    let rows_path = execution_table(data_root);
+    selected_executions(data_root, filters, offset, limit, &[])
+}
+
+pub fn selected_executions(
+    data_root: &Path,
+    filters: &ExecutionFilters,
+    offset: u64,
+    limit: u64,
+    ids: &[String],
+) -> DuckResult<ExecutionPage> {
+    query_executions(&execution_snapshot(data_root), filters, offset, limit, ids)
+}
+
+pub fn snapshot_executions(
+    path: &Path,
+    filters: &ExecutionFilters,
+    offset: u64,
+    limit: u64,
+) -> DuckResult<ExecutionPage> {
+    query_executions(path, filters, offset, limit, &[])
+}
+
+pub fn execution_summary(data_root: &Path, id: &str) -> DuckResult<Option<ExecutionRow>> {
+    let page = selected_executions(data_root, &ExecutionFilters::default(), 0, 1, &[id.into()])?;
+    Ok(page.items.into_iter().next())
+}
+
+pub fn summary_markouts(
+    data_root: &Path,
+    execution: &ExecutionRow,
+) -> DuckResult<Vec<ExecutionMarkout>> {
+    let conn = query::acquire()?;
+    let generation = analytics_directory(data_root);
+    execution_markouts(&conn, data_root, execution, generation.as_deref())
+}
+
+fn query_executions(
+    rows_path: &Path,
+    filters: &ExecutionFilters,
+    offset: u64,
+    limit: u64,
+    ids: &[String],
+) -> DuckResult<ExecutionPage> {
     let limit = limit.clamp(1, 250);
     if !rows_path.exists() {
         return Ok(ExecutionPage {
@@ -471,7 +514,16 @@ pub fn list_executions(
     }
     let conn = query::acquire()?;
     let path = rows_path.to_string_lossy();
-    let bound = filters.clause(&path);
+    let mut bound = filters.clause(&path);
+    if !ids.is_empty() {
+        let parameters = ids
+            .iter()
+            .map(|id| bound.bind(Value::Text(id.clone())))
+            .collect::<Vec<_>>();
+        bound
+            .sql
+            .push_str(&format!(" AND execution_id IN ({})", parameters.join(",")));
+    }
     let clause = &bound.sql;
     let total = conn.query_row(
         &format!("SELECT count(*)::UBIGINT FROM read_parquet($1) WHERE {clause}"),
@@ -929,7 +981,7 @@ pub fn market_performance(
     data_root: &Path,
     filters: &ExecutionFilters,
 ) -> DuckResult<Vec<MarketPerformance>> {
-    let rows_path = execution_table(data_root);
+    let rows_path = execution_snapshot(data_root);
     if !rows_path.exists() {
         return Ok(vec![]);
     }
@@ -1126,7 +1178,7 @@ pub fn reconstruct(data_root: &Path) -> Result<u64, Box<dyn std::error::Error>> 
 }
 
 pub fn overview(data_root: &Path, filters: &OverviewFilters) -> DuckResult<Overview> {
-    let rows_path = execution_table(data_root);
+    let rows_path = execution_snapshot(data_root);
     let mut executions = Vec::new();
     let mut markets = Vec::new();
     let mut venue_counts = Vec::new();

@@ -22,8 +22,28 @@ Optional query parameters: `market`, `venue`, `side`, `period`, `q`, notional an
 
 Returns a single reconstructed execution plus one bounded page of its source child fills. Optional `offset` defaults to 0 and `limit` defaults to 250, capped at 1,000. Fill pages are ordered by source timestamp and trade ID. Large numeric source identifiers and decimal values are serialized as strings. A missing execution returns HTTP 404. Parent identification uses the materialized `(venue, account, market, twap_id)` execution ID; records without a reconstructable TWAP ID are not assigned to a parent.
 
-The detail endpoint serves the parent summary and paginated source-fill facts. It does not include a price trajectory, markouts, export, comparison, or replay analysis.
+The detail endpoint also includes fee and maker/taker breakdowns, minute market series, and post-execution markouts. Set `include_analysis=false` to omit those additional fields when paging fills.
 
 ## `GET /api/v1/markets`
 
 Optional query parameters: `market`, `venue`, `side`, `period`, `q`, notional and duration bounds, participation bounds, cost bounds, `benchmark_type`, and `coverage`. Returns at most 250 market/venue/quote-currency cohorts ordered by executed notional. Cohorts remain separate across venue and quote currency. Cost statistics use executions with complete observed-window tape coverage and exclude market trades matched to TWAP trade IDs. The response includes execution and benchmark sample counts, executed notional, median and notional-weighted cost, favorable execution share, and median observed duration. Volatility and other market-condition cohorts are not included.
+
+## Metadata and data
+
+`GET /api/v1/metadata` reports units, sign conventions, methodology version and coverage. `GET /api/v1/coverage` and `GET /api/v1/data/manifest` return local source manifests. `GET /api/v1/data/quality` and `GET /api/v1/data/ingestion-runs` accept `offset` and `limit` (maximum 250); quality also accepts `dataset` and `severity`.
+
+## Markets and executions
+
+`GET /api/v1/markets/{id}` returns the market and its cohorts. `GET /api/v1/markets/{id}/performance` accepts the execution filters above.
+
+Under `/api/v1/executions/{id}`, use `/fills` for a page of source fills (maximum 1,000), `/trajectory` for the minute series, `/benchmarks` for benchmark values, and `/markouts` for the fixed post-execution horizons. `/replay` accepts `offset`, `limit`, ISO timestamps `from` and `to`, and `include_market`. It returns a `next_offset` for paging; offsets refer to source fills before time filtering. Replay excludes unfinished market minutes and the final cumulative percentage, which would reveal future execution size.
+
+## Analytics
+
+`GET /api/v1/analytics/{costs,distributions,heatmap,participation,markouts}` accepts the execution filters and returns up to 1,000 rows per request with a `truncated` flag. Costs support `group_by=market|venue|side|day`; distributions accept `bucket_width` in basis points (default 5). Rows retain quote currency and sample counts. Positive cost is adverse; positive markout is favorable.
+
+## Comparison, research and export
+
+`POST /api/v1/compare` accepts `{"execution_ids":["…","…"],"benchmark_type":"ex_twap"}` with 2–20 unique IDs. `POST /api/v1/research` accepts a text `query`, optional `filters`, `execution_ids`, and `benchmark_type`; it performs deterministic search over market, venue, address and execution ID, returning at most 250 matches.
+
+`GET /api/v1/export/executions` accepts the execution filters and returns CSV from one published snapshot. Exports above 10,000 rows return HTTP 400 so the caller can narrow the filters. Comparison, research and export responses are not cached. Analytical requests return HTTP 503 when query capacity is exhausted.

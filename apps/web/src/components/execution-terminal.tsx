@@ -29,6 +29,10 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Command,
+  GitCompareArrows,
+  LineChart,
+  Play,
+  BookOpen,
   Moon,
   Printer,
   Sun,
@@ -41,6 +45,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { CostPoint } from "./shortfall-chart";
 import { ExecutionExplorer } from "./execution-explorer";
 import { CostAnalysisWorkspace, ResearchWorkspace } from "./analytical-workspaces";
+import { ReplayWorkspace, ComparisonWorkspace, MarkoutWorkspace, MarketDetailWorkspace, MethodologyWorkspace, SettingsWorkspace } from "./primary-workspaces";
 
 const ShortfallChart = dynamic(
   () => import("./shortfall-chart").then((m) => m.ShortfallChart),
@@ -78,8 +83,13 @@ const nav = [
   { label: "Executions", href: "/executions", icon: Layers3 },
   { label: "Market intelligence", href: "/markets", icon: BarChart3 },
   { label: "Cost analysis", href: "/cost-analysis", icon: Activity },
+  { label: "Execution replay", href: "/replay", icon: Play },
+  { label: "Comparison Lab", href: "/compare", icon: GitCompareArrows },
+  { label: "Markout analysis", href: "/markouts", icon: LineChart },
   { label: "Research", href: "/research", icon: FileSearch2 },
   { label: "Data observatory", href: "/data", icon: Database },
+  { label: "Methodology", href: "/methodology", icon: BookOpen },
+  { label: "Settings", href: "/settings", icon: Settings2 },
 ];
 const copy: Record<string, { title: string; subtitle: string }> = {
   "/": {
@@ -106,6 +116,11 @@ const copy: Record<string, { title: string; subtitle: string }> = {
     title: "Research Lab",
     subtitle: "Configure reproducible studies of observed execution outcomes.",
   },
+  "/replay": { title: "Execution replay", subtitle: "Review observed fills and market activity in event time." },
+  "/compare": { title: "Comparison Lab", subtitle: "Compare executions and historical cohorts side by side." },
+  "/markouts": { title: "Markout analysis", subtitle: "Explore directional post-trade price movement and coverage." },
+  "/methodology": { title: "Methodology", subtitle: "Definitions, reference prices and limits of the analytical data." },
+  "/settings": { title: "Workspace settings", subtitle: "Manage preferences for this browser." },
   "/data": {
     title: "Data observatory",
     subtitle: "Source coverage, ingestion state, and data quality.",
@@ -233,7 +248,9 @@ export function ExecutionTerminal() {
         subtitle:
           "Fill level, benchmark, and cost details for a reconstructed parent order.",
       }
-    : (copy[pathname] ?? copy["/"]);
+    : pathname.startsWith("/markets/")
+      ? { title: "Market details", subtitle: "Execution performance by venue and quote currency." }
+      : (copy[pathname] ?? copy["/"]);
   const isDetail =
     pathname.startsWith("/executions/") && pathname !== "/executions/";
   const isExplorer = pathname === "/executions";
@@ -413,7 +430,7 @@ export function ExecutionTerminal() {
               View data status <ArrowUpRight size={13} />
             </Link>
           </div>
-          <Link href="/data" className="nav-item">
+          <Link href="/settings" className="nav-item">
             <Settings2 size={17} />
             <span>Settings & sources</span>
           </Link>
@@ -466,7 +483,7 @@ export function ExecutionTerminal() {
               {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
             </button>
             <Link
-              href="/data"
+              href="/methodology"
               className="icon-button help-button"
               aria-label="Help and methodology"
             >
@@ -514,6 +531,18 @@ export function ExecutionTerminal() {
             <CostAnalysisWorkspace />
           ) : isResearchPage ? (
             <ResearchWorkspace />
+          ) : pathname === "/replay" ? (
+            <ReplayWorkspace />
+          ) : pathname === "/compare" ? (
+            <ComparisonWorkspace />
+          ) : pathname === "/markouts" ? (
+            <MarkoutWorkspace />
+          ) : pathname.startsWith("/markets/") ? (
+            <MarketDetailWorkspace id={decodeURIComponent(pathname.slice("/markets/".length))} />
+          ) : pathname === "/methodology" ? (
+            <MethodologyWorkspace />
+          ) : pathname === "/settings" ? (
+            <SettingsWorkspace theme={theme} onThemeChange={setTheme} />
           ) : (
             <>
               <section className="filters" aria-label="Dashboard filters">
@@ -1123,7 +1152,7 @@ function MarketIntelligencePanel({
                         {row.market.slice(0, 3)}
                       </span>
                       <span>
-                        <strong>{row.market}</strong>
+                        <Link href={`/markets/${encodeURIComponent(row.market)}`}><strong>{row.market}</strong></Link>
                         <small>{row.venue}</small>
                       </span>
                     </div>

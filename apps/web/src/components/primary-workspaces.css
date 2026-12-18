@@ -1,0 +1,40 @@
+.primary-stack { display: grid; gap: 14px; }
+.primary-controls, .primary-table, .primary-prose, .primary-plot, .primary-empty { padding: 18px; min-width: 0; }
+.primary-controls h2, .primary-table h2, .primary-prose h2, .primary-plot h2 { margin: 0 0 8px; color: var(--text); font-size: 16px; font-weight: 600; }
+.primary-controls p, .primary-table p, .primary-prose p, .primary-plot p, .primary-note { color: var(--muted); line-height: 1.55; }
+.primary-controls { display: grid; gap: 12px; margin-bottom: 14px; }
+.primary-controls legend { padding: 0 6px; color: var(--text); font-weight: 600; }
+.primary-fields, .primary-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; }
+.primary-controls label, .primary-fields label { display: grid; gap: 6px; color: var(--muted); font-size: 12px; min-width: 0; }
+.primary-controls select, .primary-controls input:not([type=checkbox]):not([type=range]), .primary-controls button {
+  min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 5px; color: var(--text); background: var(--panel);
+}
+.primary-controls button { cursor: pointer; }
+.primary-controls button:disabled { cursor: default; opacity: .5; }
+.primary-controls input[type=range] { width: 100%; accent-color: var(--cyan); }
+.primary-controls input[type=checkbox] { accent-color: var(--cyan); }
+.primary-actions { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
+.primary-actions label { min-width: 85px; }
+.primary-metrics { margin-bottom: 14px; }
+.primary-metric { padding: 14px; display: grid; gap: 8px; }
+.primary-metric span { color: var(--muted); font-size: 11px; }
+.primary-metric strong { font-size: 19px; font-variant-numeric: tabular-nums; }
+.primary-plot { margin-bottom: 14px; }
+.primary-plot svg { width: 100%; max-height: 340px; display: block; }
+.primary-plot svg text { fill: var(--muted); font-size: 10px; }
+.primary-legend, .primary-checklist { display: flex; flex-wrap: wrap; gap: 10px 16px; }
+.primary-legend span { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11px; }
+.primary-legend i { width: 9px; height: 9px; border-radius: 50%; }
+.primary-checklist { max-height: 220px; overflow: auto; }
+.primary-checklist label { display: flex; align-items: center; gap: 6px; }
+.primary-table { overflow-x: auto; margin-bottom: 14px; }
+.primary-table table { width: 100%; border-collapse: collapse; text-align: left; }
+.primary-table th, .primary-table td { padding: 9px; border-bottom: 1px solid var(--line); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.primary-table th { color: var(--muted); font-size: 11px; }
+.primary-table a, .primary-prose a, .primary-back { color: var(--cyan); }
+.primary-back { display: inline-block; margin-bottom: 12px; }
+.primary-note { font-size: 12px; margin: 8px 0 14px; }
+.primary-empty { color: var(--muted); margin-bottom: 14px; }
+.sidebar { overflow-y: auto; }
+.sidebar .brand, .sidebar .workspace-label, .sidebar-bottom { flex-shrink: 0; }
+.sidebar .nav-list { flex-shrink: 0; margin-bottom: 12px; }

@@ -19,7 +19,7 @@
 .workspace-metric > span { color: var(--muted); font-size: 10px; }
 .workspace-metric strong { font-size: 20px; font-variant-numeric: tabular-nums; }
 .workspace-metric strong small { font-size: 10px; color: var(--muted); font-weight: 500; }
-.workspace-metric em { color: var(--dim); font-size: 9px; line-height: 1.35; font-style: normal; }
+.workspace-metric em { color: var(--muted); font-size: 9px; line-height: 1.35; font-style: normal; }
 .workspace-toolbar { display: flex; align-items: end; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 11px; }
 .workspace-toolbar label { width: min(245px,40%); }
 .workspace-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
@@ -66,7 +66,7 @@
 .scatter-plot svg circle { fill: #5bd0bf; fill-opacity: .64; }
 .scatter-plot svg .regression-line { stroke: #e2ad61; stroke-width: 2; stroke-dasharray: 6 4; }
 .scatter-y-label { position: absolute; left: -25px; top: 45%; writing-mode: vertical-rl; transform: rotate(180deg); color: var(--muted); font-size: 9px; }
-.scatter-x-label { position: absolute; bottom: -14px; width: 100%; text-align: center; color: var(--muted); font-size: 9px; }
+.scatter-x-label { position: absolute; left: 0; bottom: -14px; width: 100%; text-align: center; color: var(--muted); font-size: 9px; }
 .research-percentiles { display: grid; gap: 0; margin-top: 16px; }
 .research-percentiles > div, .research-readout > div { display: flex; justify-content: space-between; gap: 14px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 10px; }
 .research-percentiles span, .research-readout dt { color: var(--muted); }

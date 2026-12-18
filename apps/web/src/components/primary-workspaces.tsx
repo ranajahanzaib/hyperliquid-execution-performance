@@ -186,7 +186,7 @@ function ReplayPlayer({ row, data, loading, error }: { row: ExecutionSummary; da
         { name: "Fills", points: visible.flatMap(e => { const p = number(e.fill.price); return p == null ? [] : [{ x: timeValue(e.timestamp) - start, y: p }]; }) },
         { name: "Market minute VWAP", points: series.flatMap(p => { const v = number(p.market_vwap); return v == null ? [] : [{ x: timeValue(p.timestamp) + 60_000 - start, y: v }]; }) },
       ]} />
-    <section className="panel primary-table"><h2>Observed child fills</h2>
+    <section className="panel primary-table" tabIndex={0} role="region" aria-label="Scrollable data table"><h2>Observed child fills</h2>
       <table><thead><tr><th>Time</th><th>Side</th><th>Price</th><th>Quantity</th><th>Fee</th></tr></thead>
         <tbody>{visible.map((e, i) => <tr key={i}><td>{date(timeValue(e.timestamp))}</td><td>{e.fill.side}</td><td>{display(number(e.fill.price))}</td><td>{display(number(e.fill.quantity))}</td><td>{e.fill.fee ?? "Unavailable"} {e.fill.fee_currency}</td></tr>)}</tbody>
       </table>
@@ -355,7 +355,7 @@ export function ComparisonWorkspace() {
       <Status loading={mode === "cohorts" ? observationsA.isFetching || observationsB.isFetching : ids.length >= 2 && (individual.isFetching || comparison.isFetching)} error={mode === "cohorts" ? observationsA.isError || observationsB.isError : individual.isError || comparison.isError} empty={false} />
       {mode === "executions" && ids.length < 2 && <p className="primary-note">Select at least two executions.</p>}
       {(mode === "cohorts" ? observationsA.data && observationsB.data : individual.data) && <div className="primary-stack">
-        <section className="panel primary-table"><h2>Benchmark comparison</h2>
+        <section className="panel primary-table" tabIndex={0} role="region" aria-label="Scrollable data table"><h2>Benchmark comparison</h2>
           <p>Ex-TWAP cost is positive when execution is worse than the reference. Quote amounts are shown only for a single currency.</p>
           <table><thead><tr><th>Measure</th>{names.map(n => <th key={n}>{n}</th>)}</tr></thead>
             <tbody>{[
@@ -442,7 +442,7 @@ export function MarkoutWorkspace() {
     {!!summaries.length && <div className="primary-stack">
       <Plot title="Directional markout curves" subtitle="Mean movement across observed executions at each horizon. Missing prices are excluded." xLabel="Minutes after parent execution" yLabel="Favorable movement · bps"
         lines={summaries.map(s => ({ name: s.name, points: s.horizons.flatMap(h => h.mean == null ? [] : [{ x: h.x, y: h.mean }]) }))} />
-      <section className="panel primary-table"><h2>Markout coverage</h2>
+      <section className="panel primary-table" tabIndex={0} role="region" aria-label="Scrollable data table"><h2>Markout coverage</h2>
         <table><thead><tr><th>Group</th><th>Horizon</th><th>Observations</th><th>Mean bps</th><th>Median bps</th></tr></thead>
           <tbody>{summaries.flatMap(s => s.horizons.map(h => <tr key={s.name + h.x}><td>{s.name}</td><td>{h.x} min</td><td>{h.count}</td><td>{display(h.mean)}</td><td>{display(h.median)}</td></tr>))}</tbody>
         </table>
@@ -462,7 +462,7 @@ export function MarketDetailWorkspace({ id }: { id: string }) {
     <Link className="primary-back" href="/markets">← Market intelligence</Link>
     <Status loading={market.isPending} error={market.isError} empty={!market.data?.cohorts.length} />
     {market.data && <>
-      <section className="panel primary-table"><h2>{market.data.market} performance</h2>
+      <section className="panel primary-table" tabIndex={0} role="region" aria-label="Scrollable data table"><h2>{market.data.market} performance</h2>
         <p>Each venue and quote currency is reported separately. Cost uses the ex-TWAP benchmark.</p>
         <table><thead><tr><th>Venue</th><th>Quote</th><th>Executions</th><th>Benchmarked</th><th>Notional</th><th>Median cost bps</th><th>Weighted cost bps</th><th>Favorable %</th></tr></thead>
           <tbody>{market.data.cohorts.map(r => <tr key={r.venue + r.quote_symbol}>
@@ -478,7 +478,7 @@ export function MarketDetailWorkspace({ id }: { id: string }) {
             const cost = numeric(r.gross_cost_bps_ex_twap); return cost == null ? [] : [{ x: i + 1, y: cost }];
           }),
         }))} />
-      <section className="panel primary-table"><h2>Recent sampled executions</h2>
+      <section className="panel primary-table" tabIndex={0} role="region" aria-label="Scrollable data table"><h2>Recent sampled executions</h2>
         <p>Showing {rows.length} of {sample.data?.total ?? 0} executions for this market.</p>
         <table><thead><tr><th>Execution</th><th>Venue</th><th>Side</th><th>Cost bps</th></tr></thead>
           <tbody>{rows.map(r => <tr key={r.execution_id}><td><Link href={`/executions/${encodeURIComponent(r.execution_id)}`}>{r.execution_id}</Link></td><td>{r.venue}</td><td>{r.side}</td><td>{display(numeric(r.gross_cost_bps_ex_twap))}</td></tr>)}</tbody>

@@ -477,7 +477,7 @@ export function ExecutionTerminal() {
                   : "AWAITING DATA"}
             </div>
             <button className="outline-button palette-trigger" type="button" onClick={() => setPaletteOpen(true)}>
-              <Command size={14} /><span>Command palette</span><kbd>⌘K</kbd>
+              <Command size={14} /><span>Command palette</span><kbd aria-hidden="true">⌘K</kbd>
             </button>
             <button className="icon-button" type="button" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`} title="Toggle theme">
               {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
@@ -881,7 +881,7 @@ export function ExecutionTerminal() {
                         </Link>
                       )}
                     </div>
-                    <div className="table-wrap">
+                    <div className="table-wrap" tabIndex={0} role="region" aria-label="Scrollable data table">
                       <table>
                         <thead>
                           <tr>
@@ -1114,7 +1114,7 @@ function MarketIntelligencePanel({
               : "NO MARKET RESULTS"}
           </span>
         </div>
-        <div className="table-wrap">
+        <div className="table-wrap" tabIndex={0} role="region" aria-label="Scrollable data table">
           <table>
             <thead>
               <tr>
@@ -1537,7 +1537,7 @@ function ChildFillTable({ executionId, execution, initialDetail, offset, onOffse
         </div>
       )}
       {!fills.isError && (
-        <div className="table-wrap">
+        <div className="table-wrap" tabIndex={0} role="region" aria-label="Scrollable data table">
           <table>
             <thead>
               <tr>
@@ -1825,7 +1825,7 @@ function DataObservatory({
           </div>
           <span className="manifest-count">{fmt(files.length, 0)} FILES</span>
         </div>
-        <div className="table-wrap">
+        <div className="table-wrap" tabIndex={0} role="region" aria-label="Scrollable data table">
           <table>
             <thead>
               <tr>

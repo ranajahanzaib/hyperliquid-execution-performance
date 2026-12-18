@@ -1111,8 +1111,10 @@ dependencies = [
 name = "execution-cli"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "chrono",
  "clap",
+ "execution-api",
  "execution-domain",
  "execution-normalization",
  "execution-storage",
@@ -1122,6 +1124,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
+ "tower",
 ]
 
 [[package]]

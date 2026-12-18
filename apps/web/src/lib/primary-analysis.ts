@@ -30,10 +30,12 @@ export async function workspaceRequest<T>(path: string, body?: unknown): Promise
   return response.json() as Promise<T>;
 }
 
-export async function executionSample(params: { offset?: number; limit?: number; q?: string; market?: string } = {}): Promise<{ items: ExecutionSummary[]; total: number }> {
+export async function executionSample(params: { offset?: number; limit?: number; q?: string; market?: string; venue?: string; side?: string } = {}): Promise<{ items: ExecutionSummary[]; total: number }> {
   const query = new URLSearchParams({ period: "all", limit: String(params.limit ?? 250), offset: String(params.offset ?? 0) });
   if (params.q) query.set("q", params.q);
   if (params.market) query.set("market", params.market);
+  if (params.venue) query.set("venue", params.venue);
+  if (params.side) query.set("side", params.side);
   const response = await fetch(`/api/v1/executions?${query}`, { cache: "no-store" });
   if (!response.ok) throw new Error("Execution history unavailable");
   return response.json() as Promise<{ items: ExecutionSummary[]; total: number }>;

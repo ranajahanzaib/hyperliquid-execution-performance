@@ -206,19 +206,22 @@ const notional = (r: ExecutionSummary) => Number(r.executed_size) * Number(r.exe
 const duration = (r: ExecutionSummary) => Math.max(0, timeValue(r.end) - timeValue(r.start));
 
 function CohortControls({ name, value, onChange, rows }: { name: string; value: Cohort; onChange: (c: Cohort) => void; rows: ExecutionSummary[] }) {
+  const [draft, setDraft] = useState(value);
   const options = (key: "market" | "venue" | "side") => [...new Set(rows.map(r => r[key]))].sort();
   const select = (key: keyof Cohort, title: string, choices: string[]) => <label>{title}
-    <select value={value[key]} onChange={e => onChange({ ...value, [key]: e.target.value })}>
+    <select value={draft[key]} onChange={e => setDraft({ ...draft, [key]: e.target.value })}>
       <option value="all">All</option>{choices.map(c => <option key={c} value={c}>{c}</option>)}
     </select></label>;
   return <fieldset className="panel primary-controls"><legend>{name}</legend>
     <div className="primary-fields">
-      {select("market", "Market", options("market"))}{select("venue", "Venue", options("venue"))}
+      <label>Market<input value={draft.market === "all" ? "" : draft.market} placeholder="All markets" onChange={e => setDraft({ ...draft, market: e.target.value || "all" })} /></label>
+      <label>Venue<input value={draft.venue === "all" ? "" : draft.venue} placeholder="All venues" onChange={e => setDraft({ ...draft, venue: e.target.value || "all" })} /></label>
       {select("side", "Side", options("side"))}{select("size", "Size", ["lower", "upper"])}
       {select("duration", "Duration", ["lower", "upper"])}{select("volatility", "Volatility", ["lower", "upper", "unavailable"])}
-      <label>From (UTC)<input type="date" value={value.from} onChange={e => onChange({ ...value, from: e.target.value })} /></label>
-      <label>Through (UTC)<input type="date" value={value.to} onChange={e => onChange({ ...value, to: e.target.value })} /></label>
+      <label>From (UTC)<input type="date" value={draft.from} onChange={e => setDraft({ ...draft, from: e.target.value })} /></label>
+      <label>Through (UTC)<input type="date" value={draft.to} onChange={e => setDraft({ ...draft, to: e.target.value })} /></label>
     </div>
+    <button onClick={() => onChange(draft)}>Apply filters</button>
   </fieldset>;
 }
 
@@ -241,12 +244,29 @@ function filterCohort(observations: MarkoutObservation[], filter: Cohort) {
     (!filter.to || timeValue(r.end) < Date.parse(filter.to + "T00:00:00Z") + 86_400_000));
 }
 
-function useObservations(rows: ExecutionSummary[], enabled: boolean) {
-  const sample = rows.slice(0, 60);
+function useCohortObservations(filter: Cohort, enabled: boolean) {
+  const { market, venue, side, from, to } = filter;
   return useQuery({
-    queryKey: ["primary-observations", sample.map(r => r.execution_id)],
-    queryFn: () => mapLimited(sample, markoutObservation),
-    enabled: enabled && sample.length > 0,
+    queryKey: ["primary-cohort-observations", market, venue, side, from, to],
+    queryFn: async () => {
+      const sample: ExecutionSummary[] = [];
+      for (let offset = 0; sample.length < 60; offset += 250) {
+        const page = await executionSample({
+          offset, limit: 250, market: market === "all" ? undefined : market,
+          venue: venue === "all" ? undefined : venue, side: side === "all" ? undefined : side,
+        });
+        for (const row of page.items) {
+          const end = timeValue(row.end);
+          if ((!from || end >= Date.parse(from + "T00:00:00Z")) &&
+            (!to || end < Date.parse(to + "T00:00:00Z") + 86_400_000)) sample.push(row);
+          if (sample.length === 60) break;
+        }
+        if (!page.items.length || offset + page.items.length >= page.total ||
+          (from && page.items.every(r => timeValue(r.end) < Date.parse(from + "T00:00:00Z")))) break;
+      }
+      return mapLimited(sample, markoutObservation);
+    },
+    enabled,
   });
 }
 
@@ -303,14 +323,15 @@ export function ComparisonWorkspace() {
     queryFn: () => workspaceRequest<ComparisonResult>("compare", { execution_ids: ids, benchmark_type: "ex_twap" }),
     enabled: mode === "executions" && ids.length >= 2,
   });
-  const observations = useObservations(rows, mode === "cohorts");
+  const observationsA = useCohortObservations(a, mode === "cohorts");
+  const observationsB = useCohortObservations(b, mode === "cohorts");
   const individual = useQuery({
     queryKey: ["primary-individual-observations", ids],
     queryFn: () => mapLimited(chosen, markoutObservation),
     enabled: mode === "executions" && ids.length >= 2,
   });
   const groups = mode === "cohorts"
-    ? [filterCohort(observations.data ?? [], a), filterCohort(observations.data ?? [], b)]
+    ? [filterCohort(observationsA.data ?? [], a), filterCohort(observationsB.data ?? [], b)]
     : ids.map(id => (individual.data ?? []).filter(o => o.row.execution_id === id));
   const names = mode === "cohorts" ? ["Cohort A", "Cohort B"] : chosen.map(label);
   const toggle = (row: ExecutionSummary) => setSelected(ids.includes(row.execution_id)
@@ -329,11 +350,11 @@ export function ComparisonWorkspace() {
       </> : <>
         <CohortControls name="Cohort A" value={a} onChange={setA} rows={rows.slice(0, 60)} />
         <CohortControls name="Cohort B" value={b} onChange={setB} rows={rows.slice(0, 60)} />
-        <p className="primary-note">Cohorts use the latest {Math.min(60, rows.length)} executions. Size splits use the median within each quote currency. Duration and observed minute volatility use sample medians. Volatility requires three market minutes.</p>
+        <p className="primary-note">Each cohort starts with up to 60 recent executions matching its market, venue, side and dates. Size splits use the median within each quote currency. Duration and observed minute volatility use that cohort’s sample medians. Volatility requires three market minutes.</p>
       </>}
-      <Status loading={mode === "cohorts" ? observations.isFetching : ids.length >= 2 && (individual.isFetching || comparison.isFetching)} error={mode === "cohorts" ? observations.isError : individual.isError || comparison.isError} empty={false} />
+      <Status loading={mode === "cohorts" ? observationsA.isFetching || observationsB.isFetching : ids.length >= 2 && (individual.isFetching || comparison.isFetching)} error={mode === "cohorts" ? observationsA.isError || observationsB.isError : individual.isError || comparison.isError} empty={false} />
       {mode === "executions" && ids.length < 2 && <p className="primary-note">Select at least two executions.</p>}
-      {(mode === "cohorts" ? observations.data : individual.data) && <div className="primary-stack">
+      {(mode === "cohorts" ? observationsA.data && observationsB.data : individual.data) && <div className="primary-stack">
         <section className="panel primary-table"><h2>Benchmark comparison</h2>
           <p>Ex-TWAP cost is positive when execution is worse than the reference. Quote amounts are shown only for a single currency.</p>
           <table><thead><tr><th>Measure</th>{names.map(n => <th key={n}>{n}</th>)}</tr></thead>
@@ -366,8 +387,8 @@ export function ComparisonWorkspace() {
 export function MarkoutWorkspace() {
   const sample = useSample();
   const rows = sample.data?.items ?? [];
-  const observations = useObservations(rows, true);
   const [filter, setFilter] = useState<Cohort>(emptyCohort);
+  const observations = useCohortObservations(filter, true);
   const [reference, setReference] = useState<"parent" | "fill" | "inclusive" | "ex_twap">("parent");
   const [segment, setSegment] = useState<"side" | "market" | "volatility">("side");
   const all = observations.data ?? [];
@@ -417,7 +438,7 @@ export function MarkoutWorkspace() {
       </select></label>
     </div></section>
     <CohortControls name="Observation filters" value={filter} onChange={setFilter} rows={rows.slice(0, 60)} />
-    <p className="primary-note">The latest {Math.min(60, rows.length)} of {sample.data?.total.toLocaleString() ?? "—"} executions are sampled. Positive movement is favorable for the execution side. Prices use the first canonical minute at or after each horizon following the parent end. Fill references are quantity weighted within each parent. Volatility uses observed minute returns and requires three prices.</p>
+    <p className="primary-note">Up to 60 recent executions matching the market, venue, side and dates are sampled. Positive movement is favorable for the execution side. Prices use the first canonical minute at or after each horizon following the parent end. Fill references are quantity weighted within each parent. Volatility uses observed minute returns and requires three prices.</p>
     {!!summaries.length && <div className="primary-stack">
       <Plot title="Directional markout curves" subtitle="Mean movement across observed executions at each horizon. Missing prices are excluded." xLabel="Minutes after parent execution" yLabel="Favorable movement · bps"
         lines={summaries.map(s => ({ name: s.name, points: s.horizons.flatMap(h => h.mean == null ? [] : [{ x: h.x, y: h.mean }]) }))} />

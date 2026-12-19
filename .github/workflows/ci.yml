@@ -39,6 +39,13 @@ jobs:
       - run: pnpm test
       - run: pnpm --dir apps/web exec playwright install --with-deps chromium
       - run: pnpm test:e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-screenshots
+          path: apps/web/test-results/**/responsive.png
+          if-no-files-found: warn
+          retention-days: 7
       - run: pnpm build
 
   containers:
